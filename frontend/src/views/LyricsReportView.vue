@@ -212,6 +212,7 @@ import { NButton, NCard, NInput, NSpinner, NTag } from '@/ui'
 import KaraokeTimingEditor from '@/components/KaraokeTimingEditor.vue'
 import LyricsPreviewPanel from '@/components/LyricsPreviewPanel.vue'
 import { AmbientBackdrop, PageShell } from '@/layouts'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const route = useRoute()
 const router = useRouter()
@@ -219,7 +220,7 @@ const toast = useToast()
 const { isLoggedIn } = useAuth()
 
 const musicId = computed(() => Number(route.params.id))
-const coverUrl = computed(() => `${API_CONFIG.BASE_URL}/api/music/cover/${musicId.value}`)
+const coverUrl = computed(() => musicCoverUrl(music.value || musicId.value))
 const audioUrl = ref('')
 const audioLoading = ref(false)
 const tabs = [

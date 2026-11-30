@@ -23,6 +23,7 @@ import NowPlayingTag from '@/components/NowPlayingTag.vue'
 import { syncUserVipFromPlaylistsApi, USER_VIP_SYNC_EVENT } from '@/utils/userVip.js'
 import { avatarUrl, useAvatarVersion } from '@/utils/userAvatar.js'
 import { getUser, clearUser, loadUserInfo } from '@/utils/userStore.js'
+import { musicCoverUrl } from '@/utils/coverImage'
 import {
   NOTIFICATION_SYNC_EVENT,
   reconnectNotificationStream,
@@ -109,7 +110,7 @@ const userAvatar = computed(() => {
   return avatarUrl(userId, avatarVersion.value)
 })
 
-const getCoverUrl = (musicId) => `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 function handleAvatarError(event) {
   event.target.src =
@@ -278,7 +279,7 @@ onUnmounted(() => {
             @click="selectResult(result)"
           >
             <img
-              :src="getCoverUrl(result.id)"
+              :src="getCoverUrl(result)"
               :alt="result.title"
               class="search-panel__cover"
               loading="lazy"

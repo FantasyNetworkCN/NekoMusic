@@ -191,6 +191,7 @@ public class DailyRecommendationService {
             Object musicId = row.get("musicId");
             if (musicId instanceof Integer id) {
                 row.put("maxQuality", qualityById.get(id));
+                row.put("coverPath", com.neko.music.util.MusicAssetLocator.coverApiUrl(id));
             }
         }
     }

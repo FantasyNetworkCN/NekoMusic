@@ -217,7 +217,7 @@
               <td class="cell-dim">{{ music.id }}</td>
               <td>
                 <img
-                  :src="getCoverUrl(music.id)"
+                  :src="getCoverUrl(music)"
                   :alt="music.title"
                   class="cell-cover"
                   loading="lazy"
@@ -311,6 +311,7 @@ import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
 import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const toast = useToast()
 
@@ -1588,10 +1589,7 @@ const getDisplayPage = (index) => {
 }
 
 // 获取音乐封面URL
-const getCoverUrl = (musicId) => {
-  // 返回新的API端点，通过音乐ID获取封面
-  return `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-}
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 // 处理封面图片加载错误
 const handleImageError = (event) => {

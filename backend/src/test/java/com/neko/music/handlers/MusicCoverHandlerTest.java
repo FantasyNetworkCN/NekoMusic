@@ -28,25 +28,35 @@ class MusicCoverHandlerTest {
     }
 
     @Test
-    void coverUsesLongLivedRevalidatingCachePolicy() throws Exception {
+    void defaultCoverUsesImmutableDefaultIconPolicy() throws Exception {
         Result result = run(null);
 
         assertEquals(200, result.status());
-        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER, result.header("cache-control"));
-        assertTrue(result.header("cache-control").contains("max-age=15552000"));
-        assertTrue(result.header("cache-control").contains("must-revalidate"));
+        assertEquals(HttpResourceCache.CACHE_CONTROL_DEFAULT_ICON, result.header("cache-control"));
         assertEquals(HttpResourceCache.DEFAULT_ICON_ETAG, result.header("etag"));
         assertTrue(result.body().length > 0);
     }
 
     @Test
-    void defaultCoverConditionalRequestUsesRevalidatingCachePolicy() throws Exception {
+    void defaultCoverConditionalRequestUsesDefaultIconCachePolicy() throws Exception {
         String etag = run(null).header("etag");
         Result result = run(etag);
 
         assertEquals(304, result.status());
-        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER, result.header("cache-control"));
+        assertEquals(HttpResourceCache.CACHE_CONTROL_DEFAULT_ICON, result.header("cache-control"));
         assertEquals(0, result.body().length);
+    }
+
+    @Test
+    void onlyMatchingCoverVersionUsesImmutableCaching() {
+        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER_VERSIONED,
+                MusicCoverHandler.coverCacheControl("v1", "v1"));
+        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER,
+                MusicCoverHandler.coverCacheControl("v1", "v2"));
+        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER,
+                MusicCoverHandler.coverCacheControl(null, "v1"));
+        assertEquals(HttpResourceCache.CACHE_CONTROL_COVER,
+                MusicCoverHandler.coverCacheControl("v1", ""));
     }
 
     private Result run(String ifNoneMatch) throws Exception {

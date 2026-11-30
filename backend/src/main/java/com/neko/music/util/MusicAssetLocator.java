@@ -9,7 +9,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -21,6 +25,9 @@ public final class MusicAssetLocator {
 
     public static final String AUDIO_REL_DIR = "Music";
     private static final String COVER_FILE_STEM = "cover";
+    private static final long COVER_VERSION_CACHE_MS = 5 * 60 * 1000L;
+    private static final ConcurrentMap<Integer, CachedCoverVersion> COVER_VERSIONS =
+            new ConcurrentHashMap<>();
 
     private static final List<String> AUDIO_EXT_PRIORITY = List.of(
             "flac", "wav", "eac3", "ec3", "ac3", "thd", "truehd", "mlp",
@@ -38,6 +45,9 @@ public final class MusicAssetLocator {
      * 一类方法会被调用好几次。
      */
     private static final Path BASE_DIR = Paths.get(System.getProperty("user.dir"));
+
+    private record CachedCoverVersion(String value, long expiresAt) {
+    }
 
     public static Path baseDir() {
         return BASE_DIR;
@@ -106,6 +116,7 @@ public final class MusicAssetLocator {
             Files.deleteIfExists(temp);
         }
         deleteCoverVariantsExcept(musicId, target);
+        invalidateCoverVersion(musicId);
         return target;
     }
 
@@ -128,6 +139,7 @@ public final class MusicAssetLocator {
         } catch (IOException e) {
             log.warn("列出封面目录失败 musicId={}: {}", musicId, e.toString());
         }
+        invalidateCoverVersion(musicId);
     }
 
     /**
@@ -169,12 +181,69 @@ public final class MusicAssetLocator {
     }
 
     public static String coverApiUrl(int musicId) {
-        return "/api/music/cover/" + musicId;
+        return withCoverVersion("/api/music/cover/" + musicId, musicId);
     }
 
     /** 公开静态封面地址：与 {@code /media/music/*} 同源同缓存语义，供 SEO 页与链接预览直接引用。 */
     public static String mediaCoverUrl(int musicId) {
-        return "/media/cover/" + musicId;
+        return withCoverVersion("/media/cover/" + musicId, musicId);
+    }
+
+    /**
+     * 当前封面源文件版本。用于生成版本化 URL；文件被替换后 mtime/size 变化，
+     * 客户端会请求新的缓存对象，不会继续命中旧封面。
+     */
+    public static String coverVersion(int musicId) {
+        if (musicId <= 0) {
+            return "";
+        }
+        long now = System.currentTimeMillis();
+        CachedCoverVersion cached = COVER_VERSIONS.get(musicId);
+        if (cached != null && cached.expiresAt() > now) {
+            return cached.value();
+        }
+        String version = coverVersionFresh(musicId);
+        if (!version.isEmpty()) {
+            COVER_VERSIONS.put(musicId,
+                    new CachedCoverVersion(version, now + COVER_VERSION_CACHE_MS));
+        } else {
+            COVER_VERSIONS.remove(musicId);
+        }
+        return version;
+    }
+
+    /** 绕过版本缓存直接读取文件状态；封面响应校验使用，确保过期 URL 不会因缓存误判为最新。 */
+    public static String coverVersionFresh(int musicId) {
+        if (musicId <= 0) {
+            return "";
+        }
+        Optional<Path> source = findCoverSidecar(musicId);
+        if (source.isEmpty()) {
+            source = findAudioFile(musicId);
+        }
+        return source.map(MusicAssetLocator::fileVersion).orElse("");
+    }
+
+    /** 封面替换后清除版本缓存，保证紧跟更新生成的 URL 已切换到新版本。 */
+    public static void invalidateCoverVersion(int musicId) {
+        if (musicId > 0) {
+            COVER_VERSIONS.remove(musicId);
+        }
+    }
+
+    static String fileVersion(Path file) {
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class);
+            long modifiedNanos = attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS);
+            return Long.toHexString(modifiedNanos) + "-" + Long.toHexString(attrs.size());
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static String withCoverVersion(String url, int musicId) {
+        String version = coverVersion(musicId);
+        return version.isEmpty() ? url : url + "?v=" + version;
     }
 
     /** 公开静态音频地址：og:audio 与 JSON-LD 使用，避免引用只返回 JSON 的解析接口。 */

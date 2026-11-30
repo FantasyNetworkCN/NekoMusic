@@ -88,7 +88,7 @@ public class PlaylistRecommendationService {
                 }
                 List<String> coverUrls = feature.trackIds().stream()
                         .limit(4)
-                        .map(id -> "/api/music/cover/" + id)
+                        .map(com.neko.music.util.MusicAssetLocator::coverApiUrl)
                         .toList();
                 if (coverUrls.isEmpty()) {
                     coverUrls = List.of("/api/music/cover/0");

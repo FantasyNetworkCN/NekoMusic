@@ -14,7 +14,7 @@ import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
-import { coverSrcset } from '@/utils/coverImage'
+import { coverSrcset, musicCoverUrl } from '@/utils/coverImage'
 import { t, locale } from '@/i18n'
 
 const toast = useToast()
@@ -30,7 +30,7 @@ async function fetchLatest() {
     if (data.success && data.data) {
       latestList.value = data.data.map((item) => ({
         ...item,
-        coverUrl: `${API_CONFIG.BASE_URL}/api/music/cover/${item.id}`,
+        coverUrl: musicCoverUrl(item),
       }))
     } else {
       console.error('获取最新音乐失败:', data.message)
@@ -49,6 +49,7 @@ const toTrack = (music) => ({
   artist: music.artist,
   album: music.album,
   duration: music.duration,
+  coverPath: music.coverPath || music.coverUrl,
 })
 
 function playMusic(music) {

@@ -226,6 +226,7 @@ public class UserFavoriteHandler extends ApiServlet {
                 music.addProperty("duration", rs.getInt("duration"));
                 music.addProperty("maxQuality", rs.getString("max_quality"));
                 music.addProperty("filename", MusicAssetLocator.fileApiUrl(rs.getInt("id")));
+                music.addProperty("coverPath", MusicAssetLocator.coverApiUrl(rs.getInt("id")));
                 favorites.add(music);
             }
         }

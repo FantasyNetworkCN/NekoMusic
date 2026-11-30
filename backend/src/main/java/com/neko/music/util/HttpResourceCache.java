@@ -50,11 +50,12 @@ public final class HttpResourceCache {
      */
     public static final String CACHE_CONTROL_PRIVATE_REVALIDATE = "private, max-age=0, must-revalidate";
 
-    /**
-     * 曲库封面可被管理员替换，因此不使用 immutable；六个月后必须通过 ETag 再校验。
-     * 与音频等磁盘媒体保持相同的公共缓存时长，避免 CDN 每次请求都回源。
-     */
-    public static final String CACHE_CONTROL_COVER = CACHE_CONTROL_FILE;
+    /** 未携带当前封面版本时禁止共享缓存长期保存，避免换图后继续命中旧对象。 */
+    public static final String CACHE_CONTROL_COVER = "public, max-age=0, must-revalidate";
+
+    /** URL 已绑定当前封面版本，可在版本变化前长期缓存。 */
+    public static final String CACHE_CONTROL_COVER_VERSIONED =
+            "public, max-age=" + MAX_AGE_SIX_MONTHS + ", immutable";
 
     /** 内嵌默认图标，内容不变 */
     public static final String DEFAULT_ICON_ETAG = "\"DefaultIcon-v1\"";
