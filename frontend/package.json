@@ -22,7 +22,7 @@
     "@pixi/filter-color-matrix": "^7.4.3",
     "@pixi/sprite": "^7.4.3",
     "axios": "1.21.1",
-    "chart.js": "^4.6.1",
+    "chart.js": "^4.6.2",
     "lucide": "^1.77.0",
     "morphicons": "^2.0.2",
     "qrcode": "^1.5.4",
