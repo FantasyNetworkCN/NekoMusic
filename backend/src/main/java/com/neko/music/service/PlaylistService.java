@@ -205,6 +205,11 @@ public class PlaylistService {
      * 添加音乐到歌单
      */
     public boolean addMusicToPlaylist(int playlistId, int musicId) {
+        return addMusicToPlaylist(playlistId, musicId, false);
+    }
+
+    /** 添加音乐到歌单；播放豁免角色可把禁播曲目加入自己的歌单。 */
+    public boolean addMusicToPlaylist(int playlistId, int musicId, boolean allowUnplayable) {
         logger.info("添加音乐到歌单: playlistId={}, musicId={}", playlistId, musicId);
 
         // 检查音乐是否已经在歌单中
@@ -212,7 +217,7 @@ public class PlaylistService {
         try (Connection conn = databaseManager.getConnection();
              PreparedStatement checkStmt = conn.prepareStatement(checkSql)) {
 
-            if (!MusicPlayabilityService.isPlayable(conn, musicId)) {
+            if (!allowUnplayable && !MusicPlayabilityService.isPlayable(conn, musicId)) {
                 logger.warn("音乐不可播放，拒绝加入歌单: playlistId={}, musicId={}", playlistId, musicId);
                 return false;
             }
@@ -293,6 +298,12 @@ public class PlaylistService {
      * 让长耗时导入能在用户删除目标歌单后及时停止并给出明确提示。
      */
     public AppendMusicResult appendMusicToPlaylistDetailed(int playlistId, int musicId) {
+        return appendMusicToPlaylistDetailed(playlistId, musicId, false);
+    }
+
+    /** 末尾追加；播放豁免角色可把禁播曲目加入自己的歌单。 */
+    public AppendMusicResult appendMusicToPlaylistDetailed(
+            int playlistId, int musicId, boolean allowUnplayable) {
         logger.info("追加音乐到歌单: playlistId={}, musicId={}", playlistId, musicId);
 
         try (Connection conn = databaseManager.getConnection()) {
@@ -304,7 +315,7 @@ public class PlaylistService {
                     logger.warn("目标歌单不存在，停止追加: playlistId={}, musicId={}", playlistId, musicId);
                     return AppendMusicResult.PLAYLIST_MISSING;
                 }
-                if (!MusicPlayabilityService.isPlayable(conn, musicId)) {
+                if (!allowUnplayable && !MusicPlayabilityService.isPlayable(conn, musicId)) {
                     conn.rollback();
                     logger.warn("音乐不可播放，停止追加: playlistId={}, musicId={}", playlistId, musicId);
                     return AppendMusicResult.FAILED;

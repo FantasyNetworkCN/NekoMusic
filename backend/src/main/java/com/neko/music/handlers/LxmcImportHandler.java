@@ -8,6 +8,7 @@ import com.neko.music.model.Playlist;
 import com.neko.music.service.ExternalImportService;
 import com.neko.music.service.LxmcPlaylistParser;
 import com.neko.music.util.HttpResourceCache;
+import com.neko.music.util.PermissionHelper;
 import com.neko.music.util.RequestAuthUtil;
 import com.neko.music.util.SensitiveWordUtil;
 import jakarta.servlet.AsyncContext;
@@ -149,7 +150,8 @@ public final class LxmcImportHandler extends HttpServlet {
         }
 
         ExternalImportService.ImportTarget importTarget = new ExternalImportService.ImportTarget(
-                userId, target.playlistId(), target.playlistName(), target.created());
+                userId, target.playlistId(), target.playlistName(), target.created(),
+                PermissionHelper.canBypassPlayability(request));
         ExternalImportService.Listener listener = new ExternalImportSseListener(asyncContext, writer);
         List<ExternalImportService.Track> tracks = selectedPlaylists.stream()
                 .flatMap(playlist -> playlist.tracks().stream())

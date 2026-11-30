@@ -50,6 +50,17 @@ class AdminAccessServiceTest {
     }
 
     @Test
+    void testRoleRemainsOrdinaryUserForAdminEndpoints() {
+        AdminAccessService service = new AdminAccessService(new StubUserAuth("TEST"));
+
+        AdminAccessService.AccessResult result = service.authorize("token");
+
+        assertEquals(AdminAccessService.AccessStatus.FORBIDDEN, result.status());
+        assertFalse(result.allowedAccess());
+        assertNull(result.principal());
+    }
+
+    @Test
     void invalidOrMissingTokenIsUnauthorized() {
         AdminAccessService service = new AdminAccessService(new StubUserAuth(null));
 

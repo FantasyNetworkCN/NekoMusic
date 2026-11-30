@@ -65,7 +65,7 @@ public class MusicInfoHandler extends HttpServlet {
         
         boolean playable = Main.getMusicPlayabilityService() == null
                 || Main.getMusicPlayabilityService().isPlayable(musicId);
-        if (!playable && PermissionHelper.isAdminAuthorized(request)) {
+        if (!playable && PermissionHelper.canBypassPlayability(request)) {
             playable = true;
         }
         music = withPlayable(music, playable);
