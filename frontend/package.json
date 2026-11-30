@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@applemusic-like-lyrics/lyric": "^1.1.0",
-    "@applemusic-like-lyrics/vue": "^0.6.0",
+    "@applemusic-like-lyrics/vue": "^0.7.2",
     "@pixi/app": "^7.4.3",
     "@pixi/core": "^7.4.3",
     "@pixi/display": "^7.4.3",
