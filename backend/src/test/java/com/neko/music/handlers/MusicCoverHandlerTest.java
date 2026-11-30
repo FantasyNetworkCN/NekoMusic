@@ -28,11 +28,13 @@ class MusicCoverHandlerTest {
     }
 
     @Test
-    void dynamicDefaultCoverRequiresRevalidationInsteadOfImmutableCaching() throws Exception {
+    void coverUsesLongLivedRevalidatingCachePolicy() throws Exception {
         Result result = run(null);
 
         assertEquals(200, result.status());
         assertEquals(HttpResourceCache.CACHE_CONTROL_COVER, result.header("cache-control"));
+        assertTrue(result.header("cache-control").contains("max-age=15552000"));
+        assertTrue(result.header("cache-control").contains("must-revalidate"));
         assertEquals(HttpResourceCache.DEFAULT_ICON_ETAG, result.header("etag"));
         assertTrue(result.body().length > 0);
     }
