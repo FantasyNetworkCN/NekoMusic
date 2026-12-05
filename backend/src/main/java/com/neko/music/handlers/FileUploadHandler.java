@@ -6,6 +6,7 @@ import com.neko.music.model.ErrorResponse;
 import com.neko.music.Main;
 import com.neko.music.service.EmbeddedMetadataSyncService;
 import com.neko.music.service.MusicIngestSupport;
+import com.neko.music.service.MusicContentBlacklist;
 import com.neko.music.util.CoverArtCache;
 import com.neko.music.util.EmbeddedCoverReader;
 import com.neko.music.util.AudioMediaProbe;
@@ -77,6 +78,12 @@ public class FileUploadHandler extends HttpServlet {
             if (title == null || title.trim().isEmpty() || artist == null || artist.trim().isEmpty() || 
                 language == null || language.trim().isEmpty()) {
                 HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400, new ErrorResponse("upload.music_fields_required"));
+                return;
+            }
+
+            if (MusicContentBlacklist.matchCurrent(title, artist, album).isPresent()) {
+                HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400,
+                        new ErrorResponse(ApiMessages.translate("content.blacklisted")));
                 return;
             }
             

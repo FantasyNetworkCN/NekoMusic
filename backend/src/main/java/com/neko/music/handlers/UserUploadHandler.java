@@ -8,6 +8,7 @@ import com.neko.music.util.TempAudioSpool;
 import com.neko.music.util.LyricsFileValidator;
 import com.neko.music.util.ImageUploadValidator;
 import com.neko.music.util.SensitiveWordUtil;
+import com.neko.music.service.MusicContentBlacklist;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -76,6 +77,11 @@ public class UserUploadHandler extends ApiServlet {
             // 验证必填字段
             if (title == null || title.isEmpty() || artist == null || artist.isEmpty() || language == null || language.isEmpty()) {
                 sendErrorResponse(response, 400, "upload.fields_required");
+                return;
+            }
+
+            if (MusicContentBlacklist.matchCurrent(title, artist, album).isPresent()) {
+                sendErrorResponse(response, 400, "content.blacklisted");
                 return;
             }
 

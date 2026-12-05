@@ -97,6 +97,13 @@ public class AdminMusicIngestService {
         String lang = language == null || language.isBlank() ? "未知语言" : language.trim();
         String tagVal = tags == null ? "" : tags.trim();
 
+        Optional<String> blacklisted = MusicContentBlacklist.matchCurrent(title, artist, albumVal);
+        if (blacklisted.isPresent()) {
+            logger.info("跳过入库，命中内容黑名单 keyword={} title={} artist={} album={}",
+                    blacklisted.get(), title, artist, albumVal);
+            return Optional.empty();
+        }
+
         Optional<IngestedMusic> duplicate = exactTitleOnly
                 ? findSameTitleDuplicate(title, artist, albumVal)
                 : findExistingDuplicate(title, artist, albumVal);

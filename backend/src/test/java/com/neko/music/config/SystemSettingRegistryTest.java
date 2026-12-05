@@ -49,6 +49,16 @@ class SystemSettingRegistryTest {
     }
 
     @Test
+    @DisplayName("内容黑名单由后台内容过滤分组维护")
+    void contentBlacklistIsManaged() {
+        SystemSettingDefinition definition =
+                SystemSettingRegistry.find("content_filter.blacklist").orElseThrow();
+        assertEquals(SystemSettingDefinition.Group.CONTENT, definition.group());
+        assertEquals(SystemSettingDefinition.Type.LIST, definition.type());
+        assertEquals("", definition.defaultValue());
+    }
+
+    @Test
     @DisplayName("展示信息与出厂值齐备")
     void metadataIsPresent() {
         for (SystemSettingDefinition definition : SystemSettingRegistry.all()) {

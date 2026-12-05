@@ -8,6 +8,7 @@ import com.neko.music.model.ErrorResponse;
 import com.neko.music.Main;
 import com.neko.music.service.EmbeddedMetadataSyncService;
 import com.neko.music.service.MusicIngestSupport;
+import com.neko.music.service.MusicContentBlacklist;
 import com.neko.music.service.MusicPlayabilityService;
 import com.neko.music.service.SearchIndexService;
 import com.neko.music.util.CoverArtCache;
@@ -245,6 +246,13 @@ public class MusicManagementHandler extends HttpServlet {
                 addRequest.artist() == null || addRequest.artist().trim().isEmpty() ||
                 addRequest.language() == null || addRequest.language().trim().isEmpty()) {
                 HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400, new ErrorResponse("upload.music_fields_required"));
+                return;
+            }
+
+            if (MusicContentBlacklist.matchCurrent(
+                    addRequest.title(), addRequest.artist(), addRequest.album()).isPresent()) {
+                HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400,
+                        new ErrorResponse(ApiMessages.translate("content.blacklisted")));
                 return;
             }
             
