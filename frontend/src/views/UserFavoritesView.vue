@@ -146,7 +146,7 @@ watch(authToken, (token) => {
     </header>
 
     <!-- 加载 -->
-    <TrackListSkeleton v-if="loading" :rows="8" :cover="56" />
+    <TrackListSkeleton v-if="loading" :rows="8" :cover="56" :action-widths="[92, 92]" />
 
     <!-- 空状态 -->
     <NCard v-else-if="!favorites.length" pad="lg" class="empty">

@@ -122,13 +122,19 @@
                 <NSkeleton width="100%" height="100%" :radius="0" />
               </div>
               <div class="np__skeleton-meta">
-                <NSkeleton width="72%" height="20" />
-                <NSkeleton width="42%" height="13" />
+                <NSkeleton width="72%" height="26" />
+                <NSkeleton width="42%" height="15" />
+                <NSkeleton width="56%" height="13" />
+                <NSkeleton width="30%" height="12" />
               </div>
-              <div class="np__skeleton-actions">
-                <NSkeleton circle width="46" height="46" />
-                <NSkeleton circle width="46" height="46" />
-                <NSkeleton circle width="46" height="46" />
+              <div class="np__skeleton-spectrum" aria-hidden="true">
+                <NSkeleton
+                  v-for="i in 32"
+                  :key="i"
+                  width="3"
+                  :height="10 + ((i * 7) % 42)"
+                  radius="2"
+                />
               </div>
             </div>
 
@@ -186,8 +192,22 @@
 
           <!-- 右：歌词墙 -->
           <section class="np__lyrics" :aria-label="$t('player.lyricsAria')">
+            <div
+              v-if="!currentMusic"
+              class="np__lyrics-skeleton"
+              role="status"
+              aria-busy="true"
+              :aria-label="$t('player.loadingTracks')"
+            >
+              <NSkeleton
+                v-for="i in 9"
+                :key="i"
+                :width="i % 3 === 0 ? '62%' : (i % 2 ? '84%' : '74%')"
+                height="16"
+              />
+            </div>
             <LyricsWall
-              v-if="parsedLyrics.length > 0"
+              v-else-if="parsedLyrics.length > 0"
               class="np__wall"
               :lines="parsedLyrics"
               :current-time="displayTime"
@@ -1671,10 +1691,24 @@ watch(
   width: 100%;
 }
 
-.np__skeleton-actions {
+.np__skeleton-spectrum {
   display: flex;
-  gap: var(--n-space-3);
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  height: 56px;
   margin-top: var(--n-space-2);
+}
+
+.np__lyrics-skeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2.4vh, 26px);
+  width: 100%;
+  height: 100%;
+  padding: clamp(24px, 6vh, 72px) clamp(16px, 4vw, 48px);
 }
 
 .np__cover {

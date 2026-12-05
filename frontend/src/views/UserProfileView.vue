@@ -121,7 +121,10 @@
       :aria-label="$t('common.loading')"
     >
       <header class="profile__head">
-        <NSkeleton circle width="120" height="120" />
+        <div class="profile-avatar-skeleton">
+          <NSkeleton width="100%" height="100%" radius="var(--n-radius-lg)" />
+          <NSkeleton class="profile-avatar-skeleton__btn" circle width="26" height="26" />
+        </div>
         <div class="profile-skeleton__ident">
           <NSkeleton width="42%" height="24" />
           <NSkeleton width="56%" height="14" />
@@ -314,6 +317,19 @@ const handleAvatarError = (event) => {
   gap: var(--n-space-3);
   flex: 1;
   min-width: 0;
+}
+
+.profile-avatar-skeleton {
+  position: relative;
+  flex: none;
+  width: clamp(88px, 16vw, 112px);
+  aspect-ratio: 1;
+}
+
+.profile-avatar-skeleton__btn {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
 }
 
 .profile-skeleton__tabs {

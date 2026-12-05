@@ -35,9 +35,11 @@
           <p class="vip__tagline">{{ $t('vip.tagline') }}</p>
 
           <div v-if="pricingLoading" class="plans" aria-busy="true">
-            <div class="plan plan--skel" />
-            <div class="plan plan--skel" />
-            <div class="plan plan--skel" />
+            <div v-for="i in 3" :key="i" class="plan plan--skel">
+              <NSkeleton width="42%" height="13" />
+              <NSkeleton width="58%" height="26" />
+              <NSkeleton width="66%" height="11" />
+            </div>
           </div>
 
           <p v-else-if="pricingError" class="vip__err">{{ pricingError }}</p>
@@ -174,7 +176,7 @@ import { avatarUrl, useAvatarVersion } from '@/utils/userAvatar.js'
 import { fetchVipPricing, createVipPayOrder } from '@/api/vipPricing.js'
 import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard } from '@/ui'
+import { NButton, NCard, NSkeleton } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { openAuthDialog } from '@/composables/useAuthDialog'
 import { getUser } from '@/utils/userStore.js'
@@ -582,13 +584,6 @@ onUnmounted(() => {
 .plan--skel {
   min-height: 104px;
   border-radius: var(--n-radius-lg);
-  background: linear-gradient(100deg, var(--n-surface-soft) 30%, var(--n-surface-hover) 50%, var(--n-surface-soft) 70%);
-  background-size: 200% 100%;
-  animation: planSkel 1.4s linear infinite;
-}
-
-@keyframes planSkel {
-  to { background-position: -200% 0; }
 }
 
 .vip__terms {

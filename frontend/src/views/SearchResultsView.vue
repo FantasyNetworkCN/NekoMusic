@@ -367,7 +367,7 @@ onMounted(async () => {
     </header>
 
     <!-- 加载 -->
-    <TrackListSkeleton v-if="searchQuery && searchLoading" :rows="6" :cover="48" />
+    <TrackListSkeleton v-if="searchQuery && searchLoading" :rows="6" :cover="48" :actions="3" icon-actions />
 
     <!-- 未输入关键词 -->
     <NCard v-else-if="!searchQuery" pad="lg" class="empty">

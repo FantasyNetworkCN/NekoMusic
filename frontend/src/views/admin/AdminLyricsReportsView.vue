@@ -20,10 +20,13 @@
             <NSkeleton width="96" height="11" />
           </div>
         </div>
-        <div class="report-skeleton__stats">
-          <NSkeleton width="64" height="22" radius="11" />
-          <NSkeleton width="84" height="22" radius="11" />
-          <NSkeleton width="96" height="22" radius="11" />
+        <div class="report-card__body">
+          <div class="report-skeleton__stats">
+            <NSkeleton width="64" height="22" radius="11" />
+            <NSkeleton width="84" height="22" radius="11" />
+            <NSkeleton width="96" height="22" radius="11" />
+          </div>
+          <NSkeleton width="96" height="30" radius="10" />
         </div>
       </NCard>
     </div>
@@ -361,7 +364,6 @@ function parseOriginalContent(content, format) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--n-space-2);
-  margin-top: var(--n-space-4);
 }
 
 .preview__skeleton {

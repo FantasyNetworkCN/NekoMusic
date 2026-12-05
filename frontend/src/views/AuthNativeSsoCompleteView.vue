@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NSkeleton } from '@/ui'
+import { NButton, NCard } from '@/ui'
 import { AmbientBackdrop, PageShell } from '@/layouts'
 
 const handoff = ref('')
@@ -43,7 +43,6 @@ onMounted(() => {
   <PageShell width="narrow" centered>
     <NCard pad="lg" class="native-sso">
       <template v-if="handoff">
-        <NSkeleton circle width="52" height="52" />
         <h1 class="native-sso__title">正在返回 {{ clientName }} 客户端</h1>
         <p class="native-sso__desc">
           如果没有自动打开 NekoMusic，请点击下方按钮继续完成登录。

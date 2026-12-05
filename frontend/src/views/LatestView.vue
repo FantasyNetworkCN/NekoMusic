@@ -130,7 +130,7 @@ onMounted(fetchLatest)
       </NButton>
     </header>
 
-    <TrackListSkeleton v-if="loading" :rows="8" :show-index="true" :cover="56" />
+    <TrackListSkeleton v-if="loading" :rows="8" :show-index="true" :cover="56" icon-actions />
 
     <NCard v-else-if="!latestList.length" pad="lg" class="empty">
       <span class="empty__icon"><NIcon name="sparkles" :size="26" /></span>

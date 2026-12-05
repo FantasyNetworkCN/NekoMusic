@@ -193,26 +193,40 @@
         </div>
       </header>
 
-      <div
-        v-if="isLoading"
-        class="table-skeleton-wrap"
-        role="status"
-        aria-busy="true"
-        aria-label="加载中"
-      >
-        <div class="table-skeleton">
-          <div v-for="i in 8" :key="i" class="table-skeleton__row">
-            <NSkeleton width="26" height="12" />
-            <NSkeleton width="44" height="44" radius="8" />
-            <NSkeleton :width="i % 2 ? '70%' : '55%'" height="12" />
-            <NSkeleton :width="i % 3 ? '60%' : '45%'" height="12" />
-            <NSkeleton :width="i % 2 ? '65%' : '50%'" height="12" />
-            <NSkeleton width="34" height="12" />
-            <NSkeleton width="36" height="20" radius="10" />
-            <NSkeleton width="70" height="12" />
-            <NSkeleton width="112" height="30" radius="10" />
-          </div>
-        </div>
+      <div v-if="isLoading" class="table-wrap">
+        <table class="table" role="status" aria-busy="true" aria-label="加载中">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>封面</th>
+              <th>音乐名称</th>
+              <th>艺术家</th>
+              <th>专辑</th>
+              <th>时长</th>
+              <th>播放</th>
+              <th>上传时间</th>
+              <th aria-label="操作" />
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="i in 8" :key="i">
+              <td class="cell-dim"><NSkeleton width="26" height="12" /></td>
+              <td><NSkeleton width="44" height="44" radius="8" /></td>
+              <td class="cell-strong">
+                <NSkeleton :width="i % 2 ? 190 : 150" height="12" />
+              </td>
+              <td><NSkeleton :width="i % 3 ? 96 : 76" height="12" /></td>
+              <td class="cell-dim"><NSkeleton :width="i % 2 ? 118 : 92" height="12" /></td>
+              <td class="cell-dim"><NSkeleton width="34" height="12" /></td>
+              <td><NSkeleton width="36" height="20" radius="10" /></td>
+              <td class="cell-dim"><NSkeleton width="80" height="12" /></td>
+              <td class="cell-actions">
+                <NSkeleton width="52" height="30" radius="10" />
+                <NSkeleton width="52" height="30" radius="10" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div v-else class="table-wrap">
@@ -1729,26 +1743,6 @@ const handleImageError = (event) => {
   margin: var(--n-space-1) 0 0;
   color: var(--n-text-faint);
   font-size: var(--n-text-xs);
-}
-
-.table-skeleton-wrap {
-  overflow: hidden;
-  border: 1px solid var(--n-line);
-  border-radius: var(--n-radius-lg);
-  background: var(--n-surface-sunken);
-}
-
-.table-skeleton__row {
-  display: grid;
-  grid-template-columns: 40px 44px minmax(120px, 1.6fr) minmax(90px, 1fr) minmax(100px, 1.1fr) 50px 60px 90px 130px;
-  align-items: center;
-  gap: var(--n-space-4);
-  padding: var(--n-space-3) var(--n-space-4);
-  border-bottom: 1px solid var(--n-line-subtle);
-}
-
-.table-skeleton__row:last-child {
-  border-bottom: none;
 }
 
 .state-empty {

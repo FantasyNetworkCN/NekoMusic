@@ -15,7 +15,7 @@ import { openAuthDialog } from '@/composables/useAuthDialog'
 import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
-import { NInput, NButton } from '@/ui'
+import { NInput, NButton, NSkeleton } from '@/ui'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import { playTrack, playTracks, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import { logoutUserGlobally } from '@/api/session.js'
@@ -343,8 +343,15 @@ onUnmounted(() => {
         </template>
 
         <span v-else-if="isLoggedIn" class="site-header__user-skeleton" aria-hidden="true">
-          <span class="site-header__user-skeleton-avatar"></span>
-          <span class="site-header__user-skeleton-name"></span>
+          <span class="site-header__user-skeleton-chip">
+            <NSkeleton width="28" height="28" radius="var(--n-radius-xs)" />
+            <NSkeleton width="72" height="10" radius="var(--n-radius-pill)" />
+          </span>
+          <NSkeleton width="34" height="24" radius="6" />
+          <NSkeleton width="34" height="34" radius="8" />
+          <NSkeleton width="34" height="34" radius="8" />
+          <NSkeleton width="34" height="34" radius="8" />
+          <NSkeleton width="76" height="34" radius="8" />
         </span>
 
         <NButton v-else variant="primary" icon="login" @click="goToLogin">{{ $t('nav.login') }}</NButton>
@@ -555,44 +562,18 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--n-space-2);
-  min-width: 148px;
+  height: 36px;
+}
+
+.site-header__user-skeleton-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--n-space-2);
   height: 36px;
   padding: 4px 10px 4px 4px;
   border: 1px solid var(--n-line);
   border-radius: var(--n-radius-control);
   background: var(--n-surface-soft);
-}
-
-.site-header__user-skeleton-avatar,
-.site-header__user-skeleton-name {
-  display: block;
-  background: var(--n-surface-hover);
-  animation: site-header-skeleton-pulse 1.2s ease-in-out infinite alternate;
-}
-
-.site-header__user-skeleton-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--n-radius-xs);
-  flex: none;
-}
-
-.site-header__user-skeleton-name {
-  width: 78px;
-  height: 10px;
-  border-radius: var(--n-radius-pill);
-}
-
-@keyframes site-header-skeleton-pulse {
-  from { opacity: 0.45; }
-  to { opacity: 0.9; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .site-header__user-skeleton-avatar,
-  .site-header__user-skeleton-name {
-    animation: none;
-  }
 }
 @media (hover: hover) {
   .site-header__user:hover {

@@ -17,7 +17,7 @@ import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
 import { NButton, NCard, NSkeleton } from '@/ui'
-import CardGridSkeleton from '@/components/CardGridSkeleton.vue'
+import PlaylistGridSkeleton from '@/components/PlaylistGridSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
@@ -374,13 +374,7 @@ onUnmounted(() => {
             />
           </header>
 
-          <CardGridSkeleton
-            v-if="playlistLoading && !recommendedPlaylists.length"
-            :count="5"
-            :min-width="190"
-            ratio="1 / 1"
-            badge
-          />
+          <PlaylistGridSkeleton v-if="playlistLoading && !recommendedPlaylists.length" :count="5" />
           <div v-else-if="recommendedPlaylists.length" class="playlist-grid">
             <RouterLink
               v-for="playlist in recommendedPlaylists"

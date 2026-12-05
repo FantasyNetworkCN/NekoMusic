@@ -27,8 +27,13 @@
       </div>
 
       <div v-if="isLoadingTree" class="files__skeleton" role="status" aria-busy="true" aria-label="正在加载歌词文件">
-        <div v-for="i in 7" :key="i" class="files__skeleton-row">
-          <NSkeleton circle width="14" height="14" />
+        <div
+          v-for="i in 7"
+          :key="i"
+          class="tree__row files__skeleton-row"
+          :style="{ paddingLeft: `${12 + (i % 3) * 18}px` }"
+        >
+          <NSkeleton width="14" height="14" radius="3" />
           <NSkeleton :width="i % 3 === 0 ? '56%' : '72%'" height="12" />
         </div>
       </div>
@@ -567,9 +572,7 @@ const syncEditorScroll = () => {
 }
 
 .files__skeleton-row {
-  display: flex;
-  align-items: center;
-  gap: var(--n-space-3);
+  pointer-events: none;
 }
 
 .files__state {

@@ -6,18 +6,30 @@
     </header>
 
     <div v-if="isLoading" class="list" role="status" aria-busy="true" aria-label="正在加载待审核列表">
-      <NCard v-for="i in 3" :key="i" pad="md" class="audit-skeleton">
-        <div class="audit-skeleton__head">
+      <NCard v-for="i in 3" :key="i" pad="none" class="audit">
+        <header class="audit__head">
           <NSkeleton width="64" height="64" radius="10" />
-          <div class="audit-skeleton__copy">
-            <NSkeleton width="46%" height="16" />
-            <NSkeleton width="28%" height="12" />
-            <NSkeleton width="60%" height="12" />
+          <div class="audit-skeleton__title">
+            <NSkeleton :width="i % 2 ? '42%' : '34%'" height="18" />
+            <NSkeleton :width="i % 2 ? '26%' : '20%'" height="13" />
           </div>
-        </div>
-        <div class="audit-skeleton__actions">
-          <NSkeleton width="88" height="30" radius="10" />
-          <NSkeleton width="88" height="30" radius="10" />
+          <div class="audit-skeleton__user">
+            <NSkeleton width="112" height="12" />
+            <NSkeleton width="88" height="11" />
+          </div>
+        </header>
+        <div class="audit__body">
+          <div class="song-meta">
+            <div class="song-meta__item" :class="{ 'song-meta__item--album': j === 1 }" v-for="j in 5" :key="j">
+              <NSkeleton width="32" height="10" />
+              <NSkeleton :width="j === 1 ? '72%' : '56%'" height="12" />
+            </div>
+          </div>
+          <div class="audit-skeleton__actions">
+            <NSkeleton width="96" height="30" radius="10" />
+            <NSkeleton width="96" height="30" radius="10" />
+            <NSkeleton width="96" height="30" radius="10" />
+          </div>
         </div>
       </NCard>
     </div>
@@ -995,13 +1007,7 @@ onMounted(() => {
   color: var(--n-text-faint);
 }
 
-.audit-skeleton__head {
-  display: flex;
-  align-items: center;
-  gap: var(--n-space-4);
-}
-
-.audit-skeleton__copy {
+.audit-skeleton__title {
   display: flex;
   flex-direction: column;
   gap: var(--n-space-2);
@@ -1009,11 +1015,19 @@ onMounted(() => {
   min-width: 0;
 }
 
+.audit-skeleton__user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--n-space-2);
+  flex: none;
+}
+
 .audit-skeleton__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--n-space-2);
-  margin-top: var(--n-space-4);
+  gap: var(--n-space-3);
+  justify-content: flex-end;
 }
 
 .lyrics__loading-skel {

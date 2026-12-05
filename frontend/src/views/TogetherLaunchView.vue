@@ -8,7 +8,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NSkeleton } from '@/ui'
+import { NButton, NCard } from '@/ui'
 import { AmbientBackdrop, PageShell } from '@/layouts'
 import { detectInAppBrowser } from '@/utils/inAppBrowser'
 import { tryOpenTogetherInApp } from '@/utils/nativeAppOpen'
@@ -109,7 +109,6 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="valid">
-        <NSkeleton circle width="52" height="52" />
         <h1 class="together-launch__title">{{ $t('togetherLaunch.title') }}</h1>
         <p class="together-launch__desc">
           {{ attempted ? $t('togetherLaunch.retryHint') : $t('togetherLaunch.opening') }}

@@ -16,6 +16,10 @@ defineProps({
   cover: { type: Number, default: 56 },
   /** 右侧操作按钮占位个数 */
   actions: { type: Number, default: 2 },
+  /** 图标按钮（30px 方形）；否则按文案按钮宽度占位 */
+  iconActions: { type: Boolean, default: false },
+  /** 文案按钮宽度（px），按顺序取用，缺省 64 */
+  actionWidths: { type: Array, default: () => [] },
   /** 是否显示时长占位（歌单详情） */
   showDuration: { type: Boolean, default: false },
   /** 紧凑行（歌单详情） */
@@ -49,7 +53,7 @@ const SUB_WIDTHS = ['26%', '18%', '31%', '22%', '15%', '28%']
         <NSkeleton
           v-for="a in actions"
           :key="a"
-          width="64"
+          :width="iconActions ? 38 : (actionWidths[a - 1] || 64)"
           height="30"
           radius="var(--n-radius-control)"
         />

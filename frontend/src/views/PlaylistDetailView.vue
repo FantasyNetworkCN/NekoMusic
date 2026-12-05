@@ -60,6 +60,7 @@
         :cover="48"
         :show-duration="true"
         :actions="1"
+        icon-actions
         dense
       />
 

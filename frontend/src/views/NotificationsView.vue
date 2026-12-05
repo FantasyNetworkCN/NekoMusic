@@ -211,6 +211,7 @@ function handleStorageChange(event) {
           <NSkeleton :width="i % 3 ? '72%' : '64%'" height="12" />
           <NSkeleton width="24%" height="10" />
         </div>
+        <NSkeleton circle width="16" height="16" />
       </div>
     </div>
 
