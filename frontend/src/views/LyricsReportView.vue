@@ -13,22 +13,25 @@
         </div>
       </header>
 
-      <NCard
-        v-if="loading"
-        pad="lg"
-        class="report-skeleton"
-        role="status"
-        aria-busy="true"
-        :aria-label="$t('lyricsReport.loading')"
-      >
-        <div class="report-skeleton__head">
-          <NSkeleton width="48%" height="18" />
-          <NSkeleton width="32%" height="12" />
-        </div>
-        <div class="report-skeleton__lines">
-          <NSkeleton v-for="i in 6" :key="i" :width="i % 2 ? '100%' : '86%'" height="12" />
-        </div>
-      </NCard>
+      <template v-if="loading">
+        <NCard pad="md" class="song-card">
+          <NSkeleton width="72" height="72" radius="var(--n-radius-md)" />
+          <div class="song-card__meta report-skeleton__meta">
+            <NSkeleton width="38%" height="18" />
+            <NSkeleton width="56%" height="13" />
+            <NSkeleton width="30%" height="11" />
+          </div>
+          <NSkeleton width="52" height="22" radius="11" />
+        </NCard>
+        <NCard pad="md" class="report-skeleton__editor">
+          <div class="report-skeleton__tabs">
+            <NSkeleton v-for="i in 4" :key="i" width="76" height="30" radius="10" />
+          </div>
+          <div class="report-skeleton__lines">
+            <NSkeleton v-for="i in 8" :key="i" :width="i % 3 === 0 ? '82%' : '96%'" height="13" />
+          </div>
+        </NCard>
+      </template>
 
       <NCard v-else-if="!music" pad="lg" class="state">
         <NIcon name="circle-alert" :size="26" />
@@ -528,21 +531,28 @@ async function submitReport() {
   text-align: center;
 }
 
-.report-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--n-space-4);
-}
-
-.report-skeleton__head,
+.report-skeleton__meta,
 .report-skeleton__lines {
   display: flex;
   flex-direction: column;
-  gap: var(--n-space-3);
+  gap: 6px;
 }
 
-.report-skeleton__head {
+.report-skeleton__editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-4);
+  margin-bottom: var(--n-space-4);
+}
+
+.report-skeleton__tabs {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--n-space-2);
+}
+
+.report-skeleton__lines {
+  gap: var(--n-space-3);
 }
 
 .success__icon {
