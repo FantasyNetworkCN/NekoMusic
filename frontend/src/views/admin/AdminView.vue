@@ -22,10 +22,50 @@
             <span class="stat__label">总用户数</span>
           </span>
         </NCard>
+
+        <NCard pad="lg" class="stat">
+          <span class="stat__icon"><NIcon name="activity" :size="22" /></span>
+          <span class="stat__info">
+            <span class="stat__number">{{ stats.todayDau }}</span>
+            <span class="stat__label">今日活跃（DAU）</span>
+          </span>
+        </NCard>
+
+        <NCard pad="lg" class="stat">
+          <span class="stat__icon"><NIcon name="calendar" :size="22" /></span>
+          <span class="stat__info">
+            <span class="stat__number">{{ stats.yesterdayDau }}</span>
+            <span class="stat__label">昨日活跃</span>
+          </span>
+        </NCard>
+
+        <NCard pad="lg" class="stat">
+          <span class="stat__icon"><NIcon name="users" :size="22" /></span>
+          <span class="stat__info">
+            <span class="stat__number">{{ stats.wau }}</span>
+            <span class="stat__label">7 日活跃（WAU）</span>
+          </span>
+        </NCard>
+
+        <NCard pad="lg" class="stat">
+          <span class="stat__icon"><NIcon name="users" :size="22" /></span>
+          <span class="stat__info">
+            <span class="stat__number">{{ stats.mau }}</span>
+            <span class="stat__label">30 日活跃（MAU）</span>
+          </span>
+        </NCard>
+
+        <NCard pad="lg" class="stat">
+          <span class="stat__icon"><NIcon name="trending-up" :size="22" /></span>
+          <span class="stat__info">
+            <span class="stat__number">{{ formatPercent(stats.stickiness) }}</span>
+            <span class="stat__label">DAU / MAU 粘性</span>
+          </span>
+        </NCard>
       </div>
 
       <NCard pad="lg" class="chart">
-        <h2 class="chart__title">数据趋势图</h2>
+        <h2 class="chart__title">平台数据趋势（最近 30 天）</h2>
         <div class="chart__canvas">
           <canvas ref="trendChartCanvas"></canvas>
         </div>
@@ -70,7 +110,12 @@ ChartJS.register(
 const router = useRouter()
 const stats = ref({
   totalMusic: 0,
-  totalUsers: 0
+  totalUsers: 0,
+  todayDau: 0,
+  yesterdayDau: 0,
+  wau: 0,
+  mau: 0,
+  stickiness: 0
 })
 
 // 管理员信息
@@ -121,7 +166,7 @@ onUnmounted(() => {
 const fetchStats = async () => {
   try {
     const storedToken = localStorage.getItem('userToken')
-    
+
     // 获取总体统计数据
     const statsResponse = await fetch(`${API_CONFIG.BASE_URL}/api/admin/stats`, {
       method: 'GET',
@@ -130,40 +175,33 @@ const fetchStats = async () => {
         'Authorization': `Bearer ${storedToken}` // 发送实际的会话令牌进行验证
       }
     })
-    
+
     const statsData = await statsResponse.json()
-    
+
     if (statsResponse.ok && statsData.success) {
-      // 只更新后端返回的实际数据（totalMusic 和 totalUsers）
+      const data = statsData.data || {}
       stats.value = {
-        totalMusic: statsData.data.totalMusic || 0,
-        totalUsers: statsData.data.totalUsers || 0
+        totalMusic: data.totalMusic || 0,
+        totalUsers: data.totalUsers || 0,
+        todayDau: data.todayDau || 0,
+        yesterdayDau: data.yesterdayDau || 0,
+        wau: data.wau || 0,
+        mau: data.mau || 0,
+        stickiness: data.stickiness || 0
       }
+      renderTrendChart(data)
     } else {
       console.error('获取统计数据失败:', statsData.message)
       // 使用默认值
       stats.value = {
         totalMusic: 0,
-        totalUsers: 0
+        totalUsers: 0,
+        todayDau: 0,
+        yesterdayDau: 0,
+        wau: 0,
+        mau: 0,
+        stickiness: 0
       }
-    }
-    
-    // 获取图表数据
-    const chartResponse = await fetch(`${API_CONFIG.BASE_URL}/api/admin/chart-data`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${storedToken}` // 发送实际的会话令牌进行验证
-      }
-    })
-    
-    const chartData = await chartResponse.json()
-    
-    if (chartResponse.ok && chartData.success) {
-      // 渲染趋势图表
-      renderTrendChart(chartData.data)
-    } else {
-      console.error('获取图表数据失败:', chartData.message)
       renderTrendChart({})
     }
   } catch (error) {
@@ -171,82 +209,86 @@ const fetchStats = async () => {
     // 使用默认值
     stats.value = {
       totalMusic: 0,
-      totalUsers: 0
+      totalUsers: 0,
+      todayDau: 0,
+      yesterdayDau: 0,
+      wau: 0,
+      mau: 0,
+      stickiness: 0
     }
     renderTrendChart({})
   }
 }
 
-// 渲染趋势图表
+// 渲染合并后的平台趋势图：日活与用户注册共用最近 30 天时间轴
 const renderTrendChart = (data) => {
-  // 销毁之前的图表实例（如果存在）
   if (trendChart) {
     trendChart.destroy()
+    trendChart = null
   }
-  
-  // 确保canvas元素存在
+
   if (!trendChartCanvas.value) {
-    console.error('Canvas element not found')
     return
   }
-  
-  // 获取canvas元素
-  const ctx = trendChartCanvas.value.getContext('2d')
-  
-  // 准备趋势数据
-  const today = new Date()
-  const dates = []
-  const userCounts = []
-  const musicCounts = []
-  
-  // 生成最近7天的日期标签
-  for (let i = 6; i >= 0; i--) {
-    const date = new Date()
-    date.setDate(today.getDate() - i)
-    const formattedDate = date.toISOString().split('T')[0] // 格式化为 YYYY-MM-DD
-    dates.push(formattedDate)
+
+  const dauTrend = Array.isArray(data.dauTrend) ? data.dauTrend : []
+  let dates = dauTrend.map((item) => item.date)
+  if (dates.length === 0) {
+    // 后端不可用时的空图兜底；有数据时直接使用后端返回的东八区日期，避免浏览器时区偏移。
+    const today = new Date()
+    dates = Array.from({ length: 30 }, (_, index) => {
+      const date = new Date(today)
+      date.setDate(today.getDate() - (29 - index))
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return `${date.getFullYear()}-${month}-${day}`
+    })
   }
-  
-  // 根据后端提供的数据填充数组
-  dates.forEach(date => {
-    // 用户注册数
-    userCounts.push(data.userTrendData && data.userTrendData[date] ? data.userTrendData[date] : 0)
-    
-    // 音乐添加数
-    musicCounts.push(data.musicTrendData && data.musicTrendData[date] ? data.musicTrendData[date] : 0)
-    
-  })
-  
-  // 计算y轴的最大值，至少为50
-  const allDataValues = [...userCounts, ...musicCounts]
-  const maxValue = Math.max(50, ...allDataValues)
-  
-  // 创建趋势图
-  trendChart = new ChartJS(ctx, {
+
+  const dauByDate = new Map(dauTrend.map((item) => [item.date, item.count]))
+  const dauCounts = dates.map((date) => dauByDate.get(date) || 0)
+  const userCounts = dates.map((date) => data.userTrendData?.[date] || 0)
+  const maxDau = Math.max(10, ...dauCounts)
+  const maxUsers = Math.max(5, ...userCounts)
+
+  trendChart = new ChartJS(trendChartCanvas.value.getContext('2d'), {
     type: 'line',
     data: {
       labels: dates,
       datasets: [
         {
-          label: '用户注册数',
-          data: userCounts,
+          label: '日活用户',
+          data: dauCounts,
+          yAxisID: 'y',
           borderColor: '#69c8df',
           backgroundColor: 'rgba(105, 200, 223, 0.16)',
+          fill: true,
           tension: 0.28,
+          pointRadius: 2,
           pointBackgroundColor: '#9beaff',
+          pointBorderColor: '#08131a'
+        },
+        {
+          label: '用户注册数',
+          data: userCounts,
+          yAxisID: 'y1',
+          borderColor: '#c7a6ff',
+          backgroundColor: 'rgba(199, 166, 255, 0.12)',
+          tension: 0.28,
+          pointRadius: 2,
+          pointBackgroundColor: '#e2d4ff',
           pointBorderColor: '#08131a'
         }
       ]
     },
     options: {
       responsive: true,
-      maintainAspectRatio: false, // 允许图表调整大小
+      maintainAspectRatio: false,
+      interaction: {
+        mode: 'index',
+        intersect: false
+      },
       plugins: {
-        title: {
-          display: true,
-          text: '平台数据趋势',
-          color: '#f2f8fb'
-        },
         legend: {
           display: true,
           position: 'top',
@@ -258,34 +300,54 @@ const renderTrendChart = (data) => {
       scales: {
         y: {
           beginAtZero: true,
-          max: maxValue,
+          max: maxDau,
           grid: {
             color: 'rgba(143, 174, 198, 0.12)'
           },
           ticks: {
             color: '#a6b7c4',
-            // 确保y轴只显示整数
-            callback: function(value) {
-              if (Number.isInteger(value)) {
-                return value
-              }
-            },
-            // 确保只显示整数刻度
             precision: 0
+          },
+          title: {
+            display: true,
+            text: '日活用户',
+            color: '#a6b7c4'
+          }
+        },
+        y1: {
+          beginAtZero: true,
+          max: maxUsers,
+          position: 'right',
+          grid: {
+            drawOnChartArea: false
+          },
+          ticks: {
+            color: '#a6b7c4',
+            precision: 0
+          },
+          title: {
+            display: true,
+            text: '注册数',
+            color: '#a6b7c4'
           }
         },
         x: {
           grid: {
-            display: false // 隐藏x轴网格线以提高可读性
+            display: false
           },
           ticks: {
-            color: '#a6b7c4'
+            color: '#a6b7c4',
+            maxRotation: 0,
+            autoSkip: true,
+            maxTicksLimit: 10
           }
         }
       }
     }
   })
 }
+
+const formatPercent = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`
 
 const goTo = (path) => {
   router.push(path)

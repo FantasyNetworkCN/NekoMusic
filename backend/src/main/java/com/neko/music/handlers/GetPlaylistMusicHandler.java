@@ -49,7 +49,7 @@ public class GetPlaylistMusicHandler extends ApiServlet {
 
             // 获取歌单中的音乐列表（允许未登录访问）
             List<JsonObject> musicList = playlistService.getPlaylistMusic(playlistId);
-            if (PermissionHelper.isAdminAuthorized(req)) {
+            if (PermissionHelper.canBypassPlayability(req)) {
                 for (JsonObject music : musicList) {
                     music.addProperty("playable", true);
                 }

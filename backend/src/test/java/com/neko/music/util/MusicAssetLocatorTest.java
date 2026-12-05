@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -94,5 +95,16 @@ class MusicAssetLocatorTest {
                 cover,
                 MusicAssetLocator.findNamedFile(cover.getParent(), "cover", List.of("jpg", "webp"))
                         .orElseThrow());
+    }
+
+    @Test
+    void fileVersionChangesWhenCoverSourceChanges() throws IOException {
+        Path cover = touch("derived/7/cover.jpg");
+        String first = MusicAssetLocator.fileVersion(cover);
+        Files.writeString(cover, "replacement-cover");
+        String second = MusicAssetLocator.fileVersion(cover);
+
+        assertTrue(first.contains("-"));
+        assertNotEquals(first, second);
     }
 }

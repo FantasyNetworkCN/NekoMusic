@@ -5,9 +5,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.neko.music.Main;
+import com.neko.music.database.DatabaseManager;
 import com.neko.music.util.MusicAssetLocator;
-import com.neko.music.service.UserAuthService;
-import com.neko.music.service.MusicPlayabilityService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,6 +22,16 @@ import java.util.List;
 
 public class UserFavoriteHandler extends ApiServlet {
     private static final Logger logger = LoggerFactory.getLogger(UserFavoriteHandler.class);
+
+    private final DatabaseManager databaseManager;
+
+    public UserFavoriteHandler() {
+        this(Main.getDatabaseManager());
+    }
+
+    UserFavoriteHandler(DatabaseManager databaseManager) {
+        this.databaseManager = databaseManager;
+    }
     
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
@@ -202,7 +211,7 @@ public class UserFavoriteHandler extends ApiServlet {
                      "WHERE uf.user_id = ? " +
                      "ORDER BY uf.created_at DESC";
         
-        try (Connection conn = Main.getDatabaseManager().getConnection();
+        try (Connection conn = databaseManager.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             
             stmt.setInt(1, userId);
@@ -217,6 +226,7 @@ public class UserFavoriteHandler extends ApiServlet {
                 music.addProperty("duration", rs.getInt("duration"));
                 music.addProperty("maxQuality", rs.getString("max_quality"));
                 music.addProperty("filename", MusicAssetLocator.fileApiUrl(rs.getInt("id")));
+                music.addProperty("coverPath", MusicAssetLocator.coverApiUrl(rs.getInt("id")));
                 favorites.add(music);
             }
         }
@@ -224,28 +234,39 @@ public class UserFavoriteHandler extends ApiServlet {
         return favorites;
     }
     
-    private boolean addFavorite(int userId, int musicId) throws SQLException {
-        // 使用 INSERT IGNORE 避免竞态条件：如果已存在则静默跳过
-        String sql = "INSERT IGNORE INTO user_favorites (user_id, music_id, created_at) VALUES (?, ?, NOW())";
+    boolean addFavorite(int userId, int musicId) throws SQLException {
+        // 播放状态只控制媒体入口；禁播曲目仍允许加入收藏。
+        String sql = "INSERT IGNORE INTO user_favorites (user_id, music_id, created_at) "
+                + "VALUES (?, ?, CURRENT_TIMESTAMP)";
 
-        try (Connection conn = Main.getDatabaseManager().getConnection();
+        try (Connection conn = databaseManager.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
-
-            if (!MusicPlayabilityService.isPlayable(conn, musicId)) {
-                return false;
-            }
-
             stmt.setInt(1, userId);
             stmt.setInt(2, musicId);
 
-            return stmt.executeUpdate() > 0;
+            if (stmt.executeUpdate() > 0) {
+                return true;
+            }
+            // 已收藏或并发请求先写入时应按成功处理；不存在的曲目由外键约束拒绝。
+            return favoriteExists(conn, userId, musicId);
+        }
+    }
+
+    private static boolean favoriteExists(Connection conn, int userId, int musicId) throws SQLException {
+        String sql = "SELECT 1 FROM user_favorites WHERE user_id = ? AND music_id = ?";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setInt(1, userId);
+            stmt.setInt(2, musicId);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
         }
     }
     
     private boolean removeFavorite(int userId, int musicId) throws SQLException {
         String sql = "DELETE FROM user_favorites WHERE user_id = ? AND music_id = ?";
         
-        try (Connection conn = Main.getDatabaseManager().getConnection();
+        try (Connection conn = databaseManager.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
             
             stmt.setInt(1, userId);

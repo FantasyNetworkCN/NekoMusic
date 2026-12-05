@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.neko.music.Main;
 import com.neko.music.service.PlaylistService;
 import com.neko.music.service.UserAuthService;
+import com.neko.music.util.PermissionHelper;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -98,8 +99,9 @@ public class AddMusicToPlaylistHandler extends ApiServlet {
             }
 
             List<Integer> failed = new ArrayList<>();
+            boolean allowUnplayable = PermissionHelper.canBypassPlayability(req);
             for (int mid : toAdd) {
-                if (!playlistService.addMusicToPlaylist(playlistId, mid)) {
+                if (!playlistService.addMusicToPlaylist(playlistId, mid, allowUnplayable)) {
                     failed.add(mid);
                 }
             }

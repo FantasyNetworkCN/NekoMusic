@@ -31,7 +31,7 @@
           <span class="gp-track__cover">
             <img
               v-if="currentMusic"
-              :src="getCoverUrl(currentMusic.id)"
+              :src="getCoverUrl(currentMusic)"
               :alt="currentMusic.title"
               class="gp-track__img"
               @error="handleImageError"
@@ -343,6 +343,7 @@ import { t } from '@/i18n'
 import NIcon from '@/icons/NIcon.vue'
 import { NButton, NModal } from '@/ui'
 import { parseLyricsPayload } from '@/utils/lyrics.js'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 defineProps({
   chromeDark: {
@@ -986,9 +987,7 @@ const goToDetails = () => {
 }
 
 // 获取音乐封面URL
-const getCoverUrl = (musicId) => {
-  return `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-}
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 // 拉取当前音乐评论数；切歌后旧请求不写回
 const loadCommentCount = async (musicId) => {
@@ -1967,12 +1966,12 @@ const updateMediaSessionMetadata = (music) => {
   if ('mediaSession' in navigator && music) {
     try {
       const artwork = [
-        { src: getCoverUrl(music.id), sizes: '96x96', type: 'image/jpeg' },
-        { src: getCoverUrl(music.id), sizes: '128x128', type: 'image/jpeg' },
-        { src: getCoverUrl(music.id), sizes: '192x192', type: 'image/jpeg' },
-        { src: getCoverUrl(music.id), sizes: '256x256', type: 'image/jpeg' },
-        { src: getCoverUrl(music.id), sizes: '384x384', type: 'image/jpeg' },
-        { src: getCoverUrl(music.id), sizes: '512x512', type: 'image/jpeg' }
+        { src: getCoverUrl(music), sizes: '96x96', type: 'image/jpeg' },
+        { src: getCoverUrl(music), sizes: '128x128', type: 'image/jpeg' },
+        { src: getCoverUrl(music), sizes: '192x192', type: 'image/jpeg' },
+        { src: getCoverUrl(music), sizes: '256x256', type: 'image/jpeg' },
+        { src: getCoverUrl(music), sizes: '384x384', type: 'image/jpeg' },
+        { src: getCoverUrl(music), sizes: '512x512', type: 'image/jpeg' }
       ]
       
       navigator.mediaSession.metadata = new MediaMetadata({

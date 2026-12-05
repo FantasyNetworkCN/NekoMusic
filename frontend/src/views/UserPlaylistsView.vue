@@ -252,6 +252,7 @@ import NIcon from '@/icons/NIcon.vue'
 import { NButton, NCard, NInput, NModal, NSelect, NSpinner, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { t } from '@/i18n'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const toast = useToast()
 const router = useRouter()
@@ -507,7 +508,10 @@ const handleDeletePlaylist = async () => {
 // 获取歌单封面
 const getPlaylistCover = (playlist) => {
   if (playlist.firstMusicId && playlist.firstMusicCover) {
-    return `${API_CONFIG.BASE_URL}/api/music/cover/${playlist.firstMusicId}`
+    return musicCoverUrl({
+      id: playlist.firstMusicId,
+      coverPath: playlist.firstMusicCover,
+    })
   }
   if (playlist.musicCount > 0) {
     fetchPlaylistFirstMusicCover(playlist.id)

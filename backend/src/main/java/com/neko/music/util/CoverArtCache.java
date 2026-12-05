@@ -120,6 +120,7 @@ public final class CoverArtCache {
             if (musicId > 0) {
                 MusicAssetLocator.findCoverSidecar(musicId)
                         .ifPresent(path -> CACHE.invalidate(path.toAbsolutePath().normalize()));
+                MusicAssetLocator.invalidateCoverVersion(musicId);
             }
         }
     }
@@ -139,6 +140,7 @@ public final class CoverArtCache {
             Path parent = key.getParent();
             return parent != null && parent.equals(coverDir);
         });
+        MusicAssetLocator.invalidateCoverVersion(musicId);
     }
 
     private static String sha256(byte[] data) {

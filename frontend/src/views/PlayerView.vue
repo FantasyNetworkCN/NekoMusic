@@ -17,7 +17,7 @@
       >        <!-- 专辑流动背景（AMLL BackgroundRender，随低频起伏） -->
         <AlbumBackground
           v-if="currentMusic"
-          :album="getCoverUrl(currentMusic.id)"
+          :album="getCoverUrl(currentMusic)"
           :playing="isPlaying"
           :has-lyric="parsedLyrics.length > 0"
           :active="backgroundReady"
@@ -119,7 +119,7 @@
             <template v-else>
               <div class="np__cover">
                 <img
-                  :src="getCoverUrl(currentMusic.id)"
+                  :src="getCoverUrl(currentMusic)"
                   :alt="currentMusic.title"
                   @error="handleImageError"
                 />
@@ -362,6 +362,7 @@ import { isMobileDevice } from '@/utils/mobile.js'
 import { usePlaybackBridge } from '@/composables/usePlaybackBridge'
 import { applyPageSeo, DEFAULT_ROBOTS, PRIVATE_ROBOTS, SITE_ORIGIN } from '@/utils/seoMeta'
 import { parseLyricsPayload } from '@/utils/lyrics.js'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const toast = useToast()
 
@@ -1085,9 +1086,7 @@ const formatDuration = (duration) => {
 }
 
 // 获取音乐封面URL
-const getCoverUrl = (musicId) => {
-  return `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-}
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 // 处理封面图片加载错误
 const handleImageError = (event) => {

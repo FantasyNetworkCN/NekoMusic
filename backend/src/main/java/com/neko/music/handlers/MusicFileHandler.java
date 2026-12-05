@@ -50,7 +50,7 @@ public class MusicFileHandler extends ApiServlet {
             MusicLookup::musicRowExists,
             id -> Main.getMusicPlayabilityService() != null
                     && Main.getMusicPlayabilityService().isPlayable(id),
-            PermissionHelper::isAdminAuthorized,
+            PermissionHelper::canBypassPlayability,
             MusicQualityService::resolveAudio,
             MusicSeparationService::separate,
             MusicSeparationService::submit,
@@ -81,7 +81,7 @@ public class MusicFileHandler extends ApiServlet {
             return;
         }
         boolean playable = dependencies.playableChecker().test(musicId);
-        boolean privilegedAccess = !playable && dependencies.adminExemptChecker().test(request);
+        boolean privilegedAccess = !playable && dependencies.playbackExemptChecker().test(request);
         if (!playable && !privilegedAccess) {
             sendErrorResponse(response, HttpServletResponse.SC_FORBIDDEN, "music.not_playable");
             return;
@@ -356,7 +356,7 @@ public class MusicFileHandler extends ApiServlet {
             IntPredicate vipChecker,
             IntPredicate musicExists,
             IntPredicate playableChecker,
-            Predicate<HttpServletRequest> adminExemptChecker,
+            Predicate<HttpServletRequest> playbackExemptChecker,
             AudioResolver audioResolver,
             SeparationProvider separationProvider,
             SeparationJobSubmitter separationJobSubmitter,

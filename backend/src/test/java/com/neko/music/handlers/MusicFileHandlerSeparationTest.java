@@ -93,7 +93,7 @@ class MusicFileHandlerSeparationTest {
     }
 
     @Test
-    void adminCanResolveDisabledTrackWithSignedMediaUrl() throws Exception {
+    void playbackExemptUserCanResolveDisabledTrackWithSignedMediaUrl() throws Exception {
         Response result = request(Map.of(), "quality", "hq",
                 dependencies(42, true, new AtomicBoolean(), false, true));
 
@@ -115,13 +115,13 @@ class MusicFileHandlerSeparationTest {
     private static MusicFileHandler.Dependencies dependencies(Integer userId, boolean vip,
                                                                AtomicBoolean separationCalled,
                                                                boolean playable,
-                                                               boolean adminExempt) {
+                                                               boolean playbackExempt) {
         return new MusicFileHandler.Dependencies(
                 request -> userId,
                 id -> vip,
                 id -> true,
                 id -> playable,
-                request -> adminExempt,
+                request -> playbackExempt,
                 (id, quality) -> "/tmp/7.mp3",
                 id -> {
                     separationCalled.set(true);

@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@applemusic-like-lyrics/lyric": "^1.1.0",
-    "@applemusic-like-lyrics/vue": "^0.6.0",
+    "@applemusic-like-lyrics/vue": "^0.7.2",
     "@pixi/app": "^7.4.3",
     "@pixi/core": "^7.4.3",
     "@pixi/display": "^7.4.3",
@@ -23,7 +23,7 @@
     "@pixi/sprite": "^7.4.3",
     "axios": "1.21.1",
     "chart.js": "^4.6.2",
-    "lucide": "^1.77.0",
+    "lucide": "^1.81.0",
     "morphicons": "^2.0.2",
     "qrcode": "^1.5.4",
     "vue": "^3.5.46",
@@ -32,8 +32,8 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.11",
-    "terser": "^5.51.3",
-    "vite": "^8.3.8",
+    "terser": "^5.51.4",
+    "vite": "^8.4.0",
     "vite-plugin-vue-devtools": "^8.2.1"
   }
 }
