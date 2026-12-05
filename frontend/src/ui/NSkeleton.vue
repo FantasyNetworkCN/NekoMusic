@@ -21,7 +21,15 @@ const props = defineProps({
   inline: { type: Boolean, default: false },
 })
 
-const cssSize = (value) => (typeof value === 'number' ? `${value}px` : value)
+/**
+ * 模板里写 width="48" 时 prop 是字符串 "48"，直接当 CSS 用会因缺少单位
+ * 被浏览器丢弃（占位块变成 0×0）。这里把纯数字字符串统一补上 px。
+ */
+const cssSize = (value) => {
+  if (typeof value === 'number') return `${value}px`
+  const text = String(value).trim()
+  return /^-?\d+(\.\d+)?$/.test(text) ? `${text}px` : text
+}
 
 const style = computed(() => {
   const width = cssSize(props.width)

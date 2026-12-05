@@ -24,13 +24,13 @@ defineProps({
         <NSkeleton width="100%" height="100%" :radius="0" />
       </div>
       <div class="user-pl-skeleton__body">
-        <NSkeleton :width="i % 2 ? '72%' : '58%'" height="16" />
+        <NSkeleton :width="i % 2 ? '72%' : '58%'" height="24" />
         <div class="user-pl-skeleton__meta">
           <NSkeleton circle width="13" height="13" />
-          <NSkeleton width="88" height="11" />
+          <NSkeleton width="88" height="18" />
         </div>
-        <NSkeleton width="100%" height="11" />
-        <NSkeleton :width="i % 3 ? '64%' : '48%'" height="11" />
+        <NSkeleton width="100%" height="21" />
+        <NSkeleton :width="i % 3 ? '64%' : '48%'" height="21" />
       </div>
       <div class="user-pl-skeleton__actions">
         <NSkeleton width="76" height="30" radius="10" />

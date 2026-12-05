@@ -44,9 +44,9 @@ const SUB_WIDTHS = ['26%', '18%', '31%', '22%', '15%', '28%']
       </span>
       <NSkeleton :width="cover" :height="cover" :radius="dense ? 8 : 10" />
       <div class="track-skeleton__info">
-        <NSkeleton :width="TITLE_WIDTHS[(i - 1) % TITLE_WIDTHS.length]" height="14" />
-        <NSkeleton :width="SUB_WIDTHS[(i - 1) % SUB_WIDTHS.length]" height="12" />
-        <NSkeleton v-if="!dense" width="20%" height="10" />
+        <NSkeleton :width="TITLE_WIDTHS[(i - 1) % TITLE_WIDTHS.length]" height="24" />
+        <NSkeleton :width="SUB_WIDTHS[(i - 1) % SUB_WIDTHS.length]" height="21" />
+        <NSkeleton v-if="!dense" width="20%" height="19" />
       </div>
       <NSkeleton v-if="showDuration" width="36" height="12" />
       <div v-if="actions > 0" class="track-skeleton__actions">
@@ -93,7 +93,7 @@ const SUB_WIDTHS = ['26%', '18%', '31%', '22%', '15%', '28%']
 .track-skeleton__info {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   flex: 1;
   min-width: 0;
 }

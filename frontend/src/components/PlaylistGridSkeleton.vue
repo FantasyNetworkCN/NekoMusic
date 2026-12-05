@@ -27,9 +27,9 @@ defineProps({
         <NSkeleton class="playlist-skeleton__badge" width="56" height="18" radius="8" />
       </div>
       <div class="playlist-skeleton__body">
-        <NSkeleton :width="i % 2 ? '78%' : '64%'" height="13" />
-        <NSkeleton width="100%" height="11" />
-        <NSkeleton :width="i % 3 ? '72%' : '58%'" height="11" />
+        <NSkeleton :width="i % 2 ? '78%' : '64%'" height="21" />
+        <NSkeleton width="100%" height="17" />
+        <NSkeleton :width="i % 3 ? '72%' : '58%'" height="17" />
       </div>
     </div>
     <span class="n-visually-hidden">{{ $t('common.loading') }}</span>

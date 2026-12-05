@@ -454,8 +454,8 @@ onUnmounted(() => {
               <NSkeleton width="16" height="10" radius="3" />
               <NSkeleton width="40" height="40" radius="10" />
               <div class="side-panel__skeleton-copy">
-                <NSkeleton :width="i % 2 ? '74%' : '62%'" height="13" />
-                <NSkeleton :width="i % 2 ? '42%' : '52%'" height="11" />
+                <NSkeleton :width="i % 2 ? '74%' : '62%'" height="21" />
+                <NSkeleton :width="i % 2 ? '42%' : '52%'" height="18" />
               </div>
               <NSkeleton circle width="16" height="16" />
             </div>

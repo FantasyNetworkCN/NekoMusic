@@ -18,8 +18,7 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard } from '@/ui'
-import TrackListSkeleton from '@/components/TrackListSkeleton.vue'
+import { NButton, NCard, NSkeleton } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTrack, playTracks, isCurrentMusic } from '@/composables/usePlaybackBridge'
@@ -366,8 +365,41 @@ onMounted(async () => {
       </p>
     </header>
 
-    <!-- 加载 -->
-    <TrackListSkeleton v-if="searchQuery && searchLoading" :rows="6" :cover="48" :actions="3" icon-actions />
+    <!-- 加载：与真实结果页一致（标签栏 + 单曲行） -->
+    <div
+      v-if="searchQuery && searchLoading"
+      role="status"
+      aria-busy="true"
+      :aria-label="$t('search.searching')"
+    >
+      <div class="tabs" aria-hidden="true">
+        <span v-for="i in 3" :key="i" class="tabs__btn search-skeleton__tab">
+          <NSkeleton width="16" height="16" radius="4" />
+          <NSkeleton :width="i === 1 ? 40 : 32" height="12" />
+          <NSkeleton width="20" height="20" radius="6" />
+        </span>
+      </div>
+      <div class="list" aria-hidden="true">
+        <article v-for="i in 6" :key="i" class="row">
+          <NSkeleton width="48" height="48" radius="var(--n-radius-sm)" />
+          <div class="row__info search-skeleton__info">
+            <NSkeleton :width="i % 2 ? '46%' : '38%'" height="24" />
+            <NSkeleton :width="i % 3 ? '30%' : '24%'" height="21" />
+            <NSkeleton :width="i % 2 ? '52%' : '42%'" height="19" />
+          </div>
+          <div class="row__actions">
+            <NSkeleton
+              v-for="a in 3"
+              :key="a"
+              width="38"
+              height="30"
+              radius="var(--n-radius-control)"
+            />
+          </div>
+        </article>
+      </div>
+      <span class="n-visually-hidden">{{ $t('search.searching') }}</span>
+    </div>
 
     <!-- 未输入关键词 -->
     <NCard v-else-if="!searchQuery" pad="lg" class="empty">
@@ -665,6 +697,14 @@ onMounted(async () => {
 .tabs__btn--active {
   background: var(--n-accent-soft);
   color: var(--n-accent-strong);
+}
+
+.search-skeleton__tab {
+  cursor: default;
+}
+
+.search-skeleton__info {
+  gap: 2px;
 }
 
 .tabs__count {
