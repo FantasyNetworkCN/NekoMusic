@@ -224,9 +224,15 @@
                   @error="handleImageError"
                 />
               </td>
-              <td class="cell-strong">{{ music.title }}</td>
-              <td>{{ music.artist }}</td>
-              <td class="cell-dim">{{ music.album }}</td>
+              <td class="cell-strong">
+                <AutoScrollText :text="music.title" :max-width="240" />
+              </td>
+              <td>
+                <AutoScrollText :text="music.artist" :max-width="170" />
+              </td>
+              <td class="cell-dim">
+                <AutoScrollText :text="music.album" :max-width="200" />
+              </td>
               <td class="cell-dim">{{ formatDuration(music.duration) }}</td>
               <td>
                 <NSwitch
@@ -312,6 +318,7 @@ import NIcon from '@/icons/NIcon.vue'
 import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { musicCoverUrl } from '@/utils/coverImage'
+import AutoScrollText from '@/components/AutoScrollText.vue'
 
 const toast = useToast()
 
