@@ -117,7 +117,9 @@ const navGroups = computed(() => {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: var(--n-z-modal);
+  /* 侧栏属于页面框架层：低于播放条（--n-z-player），保证底部迷你播放器不被遮挡；
+     弹窗 / 抽屉仍在 --n-z-modal 之上，不受影响 */
+  z-index: var(--n-z-header);
   display: flex;
   flex-direction: column;
   width: 250px;

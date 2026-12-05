@@ -245,6 +245,13 @@
               <td class="cell-dim">{{ formatDate(music.createdAt) }}</td>
               <td class="cell-actions">
                 <NButton
+                  size="sm"
+                  :variant="isCurrentMusic(music.id) ? 'primary' : 'secondary'"
+                  :icon="isCurrentMusic(music.id) ? 'volume-2' : 'play'"
+                  :title="isCurrentMusic(music.id) ? '正在播放' : '播放'"
+                  @click="playMusic(music)"
+                />
+                <NButton
                   v-if="canEditMusic"
                   size="sm"
                   variant="secondary"
@@ -319,6 +326,7 @@ import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { musicCoverUrl } from '@/utils/coverImage'
 import AutoScrollText from '@/components/AutoScrollText.vue'
+import { playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 
 const toast = useToast()
 
@@ -326,6 +334,24 @@ const router = useRouter()
 
 const AUDIO_FILE_ACCEPT = '.mp3,.flac,.wav,.m4a,.m4b,.mp4,.aac,.ogg,.oga,.opus,.ape,.wma,.aiff,.aif,.ac3,.eac3,.ec3,.thd,.truehd,.mlp,.mka,.mkv,.webm,.dts,.wv,.caf'
 const AUDIO_FILE_PATTERN = /\.(mp3|flac|wav|m4a|m4b|mp4|aac|ogg|oga|opus|ape|wma|aiff|aif|ac3|eac3|ec3|thd|truehd|mlp|mka|mkv|webm|dts|wv|caf)$/i
+
+/** 转成全局播放器认识的曲目结构（与列表页保持一致） */
+const toPlayerTrack = (music) => ({
+  id: music.id,
+  title: music.title,
+  artist: music.artist,
+  album: music.album,
+  duration: music.duration,
+  coverPath: music.coverPath || music.coverUrl,
+})
+
+/** 播放交给底部迷你播放器；队列取当前筛选结果，保证上一首 / 下一首可用 */
+const playMusic = (music) => {
+  const queue = filteredMusicList.value.length
+    ? filteredMusicList.value.map(toPlayerTrack)
+    : [toPlayerTrack(music)]
+  playTrackInList(toPlayerTrack(music), queue)
+}
 
 // 切换侧边栏
 
