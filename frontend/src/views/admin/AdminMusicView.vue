@@ -331,7 +331,7 @@ import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { musicCoverUrl } from '@/utils/coverImage'
 import AutoScrollText from '@/components/AutoScrollText.vue'
-import { playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
+import { playTrack, isCurrentMusic } from '@/composables/usePlaybackBridge'
 
 const toast = useToast()
 
@@ -350,7 +350,13 @@ const toPlayerTrack = (music) => ({
   coverPath: music.coverPath || music.coverUrl,
 })
 
-/** 播放交给底部迷你播放器；队列取当前筛选结果，保证上一首 / 下一首可用 */
+/**
+ * 播放交给底部迷你播放器。
+ *
+ * 注意：后台曲库可能有上万条，绝不能把整个列表塞进 globalPlaylist——
+ * localStorage 配额只有几 MB，会直接抛 QuotaExceededError。这里只投递单曲，
+ * 迷你播放器会把它并入当前队列（已在队列中则直接切歌）。
+ */
 const playMusic = (music) => {
   if (!music || music.id == null) return
   if (music.playable === false) {
@@ -358,8 +364,7 @@ const playMusic = (music) => {
     return
   }
   try {
-    const queue = (filteredMusicList.value.length ? filteredMusicList.value : [music]).map(toPlayerTrack)
-    playTrackInList(toPlayerTrack(music), queue)
+    playTrack(toPlayerTrack(music))
     toast.success(`已开始播放：${music.title}`)
   } catch (error) {
     console.error('播放音乐失败:', error)
