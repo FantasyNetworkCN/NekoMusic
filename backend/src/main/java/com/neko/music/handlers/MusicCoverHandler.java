@@ -3,7 +3,7 @@ package com.neko.music.handlers;
 import com.neko.music.util.ClientAborts;
 import com.neko.music.util.CoverThumbnails;
 import com.neko.music.util.CoverArtCache;
-
+import com.neko.music.util.MusicAssetLocator;
 import com.neko.music.util.MusicLookup;
 
 import com.neko.music.util.HttpResourceCache;
@@ -32,7 +32,7 @@ public class MusicCoverHandler extends HttpServlet {
         int size = parseSize(request);
 
         if (pathInfo == null || pathInfo.equals("/")) {
-            sendDefaultIcon(request, size, response);
+            sendDefaultIcon(request, size, response, HttpResourceCache.CACHE_CONTROL_DEFAULT_ICON);
             return;
         }
         
@@ -50,17 +50,31 @@ public class MusicCoverHandler extends HttpServlet {
         }
 
         if (!MusicLookup.musicRowExists(musicId)) {
-            sendDefaultIcon(request, size, response);
+            sendDefaultIcon(request, size, response, HttpResourceCache.CACHE_CONTROL_DEFAULT_ICON);
             return;
         }
 
+        String cacheControl = coverCacheControl(
+                request.getParameter("v"), MusicAssetLocator.coverVersionFresh(musicId));
         Optional<CoverArtCache.Snapshot> embedded = CoverArtCache.find(musicId);
         if (embedded.isPresent()) {
-            sendEmbeddedCover(request, embedded.get(), size, response);
+            sendEmbeddedCover(request, embedded.get(), size, response, cacheControl);
             return;
         }
 
-        sendDefaultIcon(request, size, response);
+        sendDefaultIcon(request, size, response, cacheControl);
+    }
+
+    /**
+     * 只有请求版本与当前封面源版本一致时才允许 immutable 长缓存。
+     * 旧客户端或不带版本的 URL 仍每次再校验，避免换图后继续命中旧对象。
+     */
+    static String coverCacheControl(String requestedVersion, String currentVersion) {
+        if (currentVersion != null && !currentVersion.isBlank()
+                && currentVersion.equals(requestedVersion)) {
+            return HttpResourceCache.CACHE_CONTROL_COVER_VERSIONED;
+        }
+        return HttpResourceCache.CACHE_CONTROL_COVER;
     }
 
     /** 解析 ?size=，不在白名单内按 0（原图）处理。 */
@@ -84,22 +98,22 @@ public class MusicCoverHandler extends HttpServlet {
      * 客户端与 CDN 才能继续用 304 命中。缩略图按同一哈希做缓存键。</p>
      */
     private void sendEmbeddedCover(HttpServletRequest request, CoverArtCache.Snapshot cover,
-                                   int size, HttpServletResponse response) throws IOException {
+                                   int size, HttpServletResponse response, String cacheControl) throws IOException {
         String etag = "\"c-" + cover.etag() + (size > 0 ? "-" + size : "") + "\"";
-        if (HttpResourceCache.sendNotModifiedIfFresh(request, response, etag, HttpResourceCache.CACHE_CONTROL_COVER)) {
+        if (HttpResourceCache.sendNotModifiedIfFresh(request, response, etag, cacheControl)) {
             return;
         }
         if (size > 0) {
             Optional<Path> thumb = CoverThumbnails.fromBytes(cover.data(), cover.etag(), size);
             if (thumb.isPresent()) {
-                sendImageFile(request, thumb.get(), response, HttpResourceCache.CACHE_CONTROL_COVER);
+                sendImageFile(request, thumb.get(), response, cacheControl);
                 return;
             }
         }
         response.setStatus(HttpStatus.OK_200);
         response.setContentType(cover.mime());
         response.setHeader("ETag", etag);
-        response.setHeader("Cache-Control", HttpResourceCache.CACHE_CONTROL_COVER);
+        response.setHeader("Cache-Control", cacheControl);
         response.setContentLength(cover.data().length);
         try (OutputStream outputStream = response.getOutputStream()) {
             outputStream.write(cover.data());
@@ -138,15 +152,16 @@ public class MusicCoverHandler extends HttpServlet {
         }
     }
     
-    private void sendDefaultIcon(HttpServletRequest request, int size, HttpServletResponse response) throws IOException {
+    private void sendDefaultIcon(HttpServletRequest request, int size, HttpServletResponse response,
+                                 String cacheControl) throws IOException {
         if (size > 0) {
             Optional<Path> thumb = CoverThumbnails.fromResource("DefaultIcon.png", size);
             if (thumb.isPresent()) {
-                sendImageFile(request, thumb.get(), response, HttpResourceCache.CACHE_CONTROL_COVER);
+                sendImageFile(request, thumb.get(), response, cacheControl);
                 return;
             }
         }
-        if (HttpResourceCache.sendNotModifiedDefaultIcon(request, response, HttpResourceCache.CACHE_CONTROL_COVER)) {
+        if (HttpResourceCache.sendNotModifiedDefaultIcon(request, response, cacheControl)) {
             return;
         }
 
@@ -160,7 +175,7 @@ public class MusicCoverHandler extends HttpServlet {
 
         response.setContentType("image/png");
         response.setStatus(HttpStatus.OK_200);
-        HttpResourceCache.applyDefaultIconCachingHeaders(response, HttpResourceCache.CACHE_CONTROL_COVER);
+        HttpResourceCache.applyDefaultIconCachingHeaders(response, cacheControl);
 
         try (InputStream inputStream = defaultIconStream;
              OutputStream outputStream = response.getOutputStream()) {

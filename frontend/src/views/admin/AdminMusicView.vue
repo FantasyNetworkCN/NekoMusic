@@ -216,17 +216,35 @@
             <tr v-for="music in paginatedMusicList()" :key="music.id">
               <td class="cell-dim">{{ music.id }}</td>
               <td>
-                <img
-                  :src="getCoverUrl(music.id)"
-                  :alt="music.title"
-                  class="cell-cover"
-                  loading="lazy"
-                  @error="handleImageError"
-                />
+                <button
+                  type="button"
+                  class="cell-cover-btn"
+                  :class="{ 'cell-cover-btn--active': isCurrentMusic(music.id) }"
+                  :title="isCurrentMusic(music.id) ? '正在播放' : `播放：${music.title}`"
+                  :aria-label="isCurrentMusic(music.id) ? '正在播放' : `播放：${music.title}`"
+                  @click="playMusic(music)"
+                >
+                  <img
+                    :src="getCoverUrl(music)"
+                    :alt="music.title"
+                    class="cell-cover"
+                    loading="lazy"
+                    @error="handleImageError"
+                  />
+                  <span class="cell-cover-btn__hint" aria-hidden="true">
+                    <NIcon :name="isCurrentMusic(music.id) ? 'volume-2' : 'play'" :size="18" />
+                  </span>
+                </button>
               </td>
-              <td class="cell-strong">{{ music.title }}</td>
-              <td>{{ music.artist }}</td>
-              <td class="cell-dim">{{ music.album }}</td>
+              <td class="cell-strong">
+                <AutoScrollText :text="music.title" :max-width="240" />
+              </td>
+              <td>
+                <AutoScrollText :text="music.artist" :max-width="170" />
+              </td>
+              <td class="cell-dim">
+                <AutoScrollText :text="music.album" :max-width="200" />
+              </td>
               <td class="cell-dim">{{ formatDuration(music.duration) }}</td>
               <td>
                 <NSwitch
@@ -311,6 +329,9 @@ import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
 import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
+import { musicCoverUrl } from '@/utils/coverImage'
+import AutoScrollText from '@/components/AutoScrollText.vue'
+import { playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 
 const toast = useToast()
 
@@ -318,6 +339,33 @@ const router = useRouter()
 
 const AUDIO_FILE_ACCEPT = '.mp3,.flac,.wav,.m4a,.m4b,.mp4,.aac,.ogg,.oga,.opus,.ape,.wma,.aiff,.aif,.ac3,.eac3,.ec3,.thd,.truehd,.mlp,.mka,.mkv,.webm,.dts,.wv,.caf'
 const AUDIO_FILE_PATTERN = /\.(mp3|flac|wav|m4a|m4b|mp4|aac|ogg|oga|opus|ape|wma|aiff|aif|ac3|eac3|ec3|thd|truehd|mlp|mka|mkv|webm|dts|wv|caf)$/i
+
+/** 转成全局播放器认识的曲目结构（与列表页保持一致） */
+const toPlayerTrack = (music) => ({
+  id: music.id,
+  title: music.title,
+  artist: music.artist,
+  album: music.album,
+  duration: music.duration,
+  coverPath: music.coverPath || music.coverUrl,
+})
+
+/** 播放交给底部迷你播放器；队列取当前筛选结果，保证上一首 / 下一首可用 */
+const playMusic = (music) => {
+  if (!music || music.id == null) return
+  if (music.playable === false) {
+    toast.error('该音乐已禁止播放')
+    return
+  }
+  try {
+    const queue = (filteredMusicList.value.length ? filteredMusicList.value : [music]).map(toPlayerTrack)
+    playTrackInList(toPlayerTrack(music), queue)
+    toast.success(`已开始播放：${music.title}`)
+  } catch (error) {
+    console.error('播放音乐失败:', error)
+    toast.error(error?.message || '播放失败')
+  }
+}
 
 // 切换侧边栏
 
@@ -1588,10 +1636,7 @@ const getDisplayPage = (index) => {
 }
 
 // 获取音乐封面URL
-const getCoverUrl = (musicId) => {
-  // 返回新的API端点，通过音乐ID获取封面
-  return `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-}
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 // 处理封面图片加载错误
 const handleImageError = (event) => {
@@ -1734,6 +1779,51 @@ const handleImageError = (event) => {
   object-fit: cover;
   border: 1px solid var(--n-line-subtle);
   display: block;
+}
+
+.cell-cover-btn {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: var(--n-radius-xs);
+  cursor: pointer;
+  line-height: 0;
+}
+
+.cell-cover-btn:focus-visible {
+  outline: 2px solid var(--n-accent);
+  outline-offset: 2px;
+}
+
+.cell-cover-btn__hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--n-radius-xs);
+  background: rgba(8, 12, 18, 0.52);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--n-duration-fast) var(--n-ease);
+}
+
+.cell-cover-btn:hover .cell-cover-btn__hint,
+.cell-cover-btn:focus-visible .cell-cover-btn__hint,
+.cell-cover-btn--active .cell-cover-btn__hint {
+  opacity: 1;
+}
+
+.cell-cover-btn--active .cell-cover-btn__hint {
+  background: rgba(95, 208, 224, 0.55);
+}
+
+@media (hover: none) {
+  .cell-cover-btn__hint {
+    opacity: 1;
+  }
 }
 
 .cell-actions {

@@ -21,7 +21,7 @@ import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
-import { coverSrcset } from '@/utils/coverImage'
+import { coverSrcset, musicCoverUrl } from '@/utils/coverImage'
 import { getUser } from '@/utils/userStore.js'
 import { t } from '@/i18n'
 
@@ -92,7 +92,7 @@ const quickLinks = computed(() => {
 
 const withCover = (item) => ({
   ...item,
-  coverUrl: `${API_CONFIG.BASE_URL}/api/music/cover/${item.id}`,
+  coverUrl: musicCoverUrl(item),
 })
 
 const fetchRanking = async () => {
@@ -148,7 +148,7 @@ const fetchDaily = async () => {
       dailyList.value = data.data.map((it) => ({
         ...it,
         id: it.musicId,
-        coverUrl: `${API_CONFIG.BASE_URL}/api/music/cover/${it.musicId}`,
+        coverUrl: musicCoverUrl({ ...it, id: it.musicId }),
       }))
       dailyDate.value = data.date || ''
     } else {
@@ -218,6 +218,7 @@ const toTrack = (m) => ({
   artist: m.artist,
   album: m.album,
   duration: m.duration,
+  coverPath: m.coverPath || m.coverUrl,
 })
 
 /** 点单曲：以所在列表为播放队列，保证能接着听「下一首」 */

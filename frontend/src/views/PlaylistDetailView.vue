@@ -68,8 +68,8 @@
           <span class="row__idx">{{ index + 1 }}</span>
           <button type="button" class="row__cover-btn" @click="playMusic(music)">
             <img
-              :src="getCoverUrl(music.id)"
-              :srcset="coverSrcset(getCoverUrl(music.id))"
+              :src="getCoverUrl(music)"
+              :srcset="coverSrcset(getCoverUrl(music))"
               sizes="48px"
               width="48"
               height="48"
@@ -136,8 +136,8 @@
         >
           <img
             class="results__cover"
-            :src="getCoverUrl(music.id)"
-            :srcset="coverSrcset(getCoverUrl(music.id))"
+            :src="getCoverUrl(music)"
+            :srcset="coverSrcset(getCoverUrl(music))"
             sizes="44px"
             width="44"
             height="44"
@@ -175,7 +175,7 @@ import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePl
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
 import { tryOpenPlaylistInApp } from '@/utils/nativeAppOpen.js'
 import { getUser } from '@/utils/userStore.js'
-import { coverSrcset } from '@/utils/coverImage'
+import { coverSrcset, musicCoverUrl } from '@/utils/coverImage'
 import { t } from '@/i18n'
 import { avatarUrl } from '@/utils/userAvatar.js'
 import { applyPageSeo, DEFAULT_ROBOTS, PRIVATE_ROBOTS, SITE_ORIGIN } from '@/utils/seoMeta'
@@ -301,14 +301,12 @@ const formatDuration = (seconds) => {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
-const getCoverUrl = (musicId) => {
-  return `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-}
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 const getPlaylistCover = () => {
   // 如果歌单有音乐，使用第一首音乐的封面
   if (musicList.value && musicList.value.length > 0) {
-    return getCoverUrl(musicList.value[0].id)
+    return getCoverUrl(musicList.value[0])
   }
   // 如果没有音乐，使用用户头像
   const userId = currentUser.value ? currentUser.value.id : 'default';
@@ -320,9 +318,9 @@ const applyPlaylistSeo = () => {
   if (!current) return
   const creator = current.creator?.nickname || 'Neko 用户'
   const count = current.musicCount ?? musicList.value.length
-  const coverPath = musicList.value[0]?.id ? `/media/cover/${musicList.value[0].id}` : '/og-image.jpg'
+  const coverPath = musicList.value[0]?.coverPath || '/og-image.jpg'
   const pageUrl = `${SITE_ORIGIN}/playlist/${current.id}`
-  const imageUrl = `${SITE_ORIGIN}${coverPath}`
+  const imageUrl = /^https?:\/\//i.test(coverPath) ? coverPath : `${SITE_ORIGIN}${coverPath}`
   const sample = musicList.value.slice(0, 5).map((music) => music.title).filter(Boolean).join('、')
   const description = `免费在线收听歌单《${current.name}》— ${creator} 创建，共 ${count} 首`
     + `${sample ? `，包含 ${sample} 等曲目` : ''}。Neko歌姬计划提供高品质流媒体、歌词与收藏，永久免费。`

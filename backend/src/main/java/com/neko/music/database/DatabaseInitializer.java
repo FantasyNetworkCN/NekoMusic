@@ -82,6 +82,21 @@ public class DatabaseInitializer {
 
             executeTableDdl(stmt, createUserSearchHistoryTable,
                     "user_search_history 表创建成功", "创建 user_search_history 表失败（可能是表已存在）");
+
+            // 日活事实表：每个用户每个自然日只保留一条，主键去重。
+            // 不设外键：账号删除不应改写历史活跃数据，日活必须保持为不可变事实。
+            String createUserActivityDailyTable = """
+                CREATE TABLE IF NOT EXISTS user_activity_daily (
+                    activity_date DATE NOT NULL COMMENT '活跃日期（Asia/Shanghai）',
+                    user_id INT NOT NULL,
+                    first_seen_at DATETIME NOT NULL COMMENT '当天首次活跃时间',
+                    PRIMARY KEY (activity_date, user_id),
+                    KEY idx_user_activity_user_date (user_id, activity_date)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                """;
+
+            executeTableDdl(stmt, createUserActivityDailyTable,
+                    "user_activity_daily 表已就绪", "创建 user_activity_daily 表失败（可能已存在）");
             
             // 创建用户上传审核表
             String createUserUploadsTable = """

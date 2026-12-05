@@ -56,7 +56,7 @@ public class SearchArtistsHandler extends ApiServlet {
             }
 
             // 搜索歌手
-            JsonObject artistResult = searchArtists(query, PermissionHelper.isAdminAuthorized(req));
+            JsonObject artistResult = searchArtists(query, PermissionHelper.canBypassPlayability(req));
 
             logger.info("搜索歌手结果: query={}", query);
 
@@ -76,7 +76,7 @@ public class SearchArtistsHandler extends ApiServlet {
     /**
      * 搜索歌手（单连接完成聚合查询 + 曲目列表，配合 idx_music_artist 降低第二段查询成本）
      */
-    private JsonObject searchArtists(String query, boolean adminExempt) {
+    private JsonObject searchArtists(String query, boolean playbackExempt) {
         logger.debug("searchArtists: query len={}", query != null ? query.length() : 0);
 
         JsonObject result = new JsonObject();
@@ -161,7 +161,7 @@ public class SearchArtistsHandler extends ApiServlet {
                         music.addProperty("fileFormat", rs.getString("file_format"));
                         music.addProperty("language", rs.getString("language"));
                         music.addProperty("maxQuality", rs.getString("max_quality"));
-                        music.addProperty("playable", adminExempt || rs.getBoolean("playable"));
+                        music.addProperty("playable", playbackExempt || rs.getBoolean("playable"));
                         musicList.add(music);
                     }
                 }

@@ -65,7 +65,7 @@ public class MusicInfoHandler extends HttpServlet {
         
         boolean playable = Main.getMusicPlayabilityService() == null
                 || Main.getMusicPlayabilityService().isPlayable(musicId);
-        if (!playable && PermissionHelper.isAdminAuthorized(request)) {
+        if (!playable && PermissionHelper.canBypassPlayability(request)) {
             playable = true;
         }
         music = withPlayable(music, playable);
@@ -88,6 +88,7 @@ public class MusicInfoHandler extends HttpServlet {
                 music.uploadUserId(),
                 music.createdAt(),
                 music.updatedAt(),
+                music.coverPath(),
                 music.maxQuality(),
                 music.favoriteCount(),
                 music.lyricsFormat(),
@@ -126,6 +127,7 @@ public class MusicInfoHandler extends HttpServlet {
                             rs.getInt("upload_user_id"),
                             rs.getTimestamp("created_at").toString(),
                             rs.getTimestamp("updated_at").toString(),
+                            com.neko.music.util.MusicAssetLocator.coverApiUrl(id),
                             rs.getString("max_quality"),
                             rs.getInt("favorite_count"),
                             lyrics.format(),
@@ -181,6 +183,7 @@ public class MusicInfoHandler extends HttpServlet {
             int uploadUserId,
             String createdAt,
             String updatedAt,
+            String coverPath,
             String maxQuality,
             int favoriteCount,
             String lyricsFormat,

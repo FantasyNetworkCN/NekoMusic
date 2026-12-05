@@ -24,6 +24,7 @@ import { useToast } from '@/composables/useToast'
 import { playTrack, playTracks, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
 import { t } from '@/i18n'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const toast = useToast()
 const route = useRoute()
@@ -172,6 +173,7 @@ function normalizeTrack(m) {
     duration: m.duration ?? 0,
     fileFormat,
     filename: m.filename ?? `${m.title}.${fileFormat}`,
+    coverPath: m.coverPath,
     playable: m.playable !== false,
   }
 }
@@ -185,13 +187,7 @@ const playlistCoverUrl = (pl) => {
 }
 
 const trackCoverUrl = (m) => {
-  const u = m.coverPath
-  if (u && typeof u === 'string') {
-    if (u.startsWith('http')) return u
-    const path = u.startsWith('/') ? u : `/${u}`
-    return `${API_CONFIG.BASE_URL}${path}`
-  }
-  return getCoverUrl(m.id)
+  return musicCoverUrl(m)
 }
 
 /** 播放器只认识这些字段，顺便把搜索结果/艺人结果的差异抹平 */
@@ -201,6 +197,7 @@ const toTrack = (m) => ({
   artist: m.artist,
   album: m.album ?? '',
   duration: m.duration ?? 0,
+  coverPath: m.coverPath,
   playable: m.playable !== false,
 })
 
@@ -330,8 +327,6 @@ async function fetchFavorites() {
   }
 }
 
-const getCoverUrl = (musicId) => `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
-
 function handleImageError(event) {
   event.target.src = `${API_CONFIG.BASE_URL}/api/music/cover/0`
 }
@@ -424,7 +419,7 @@ onMounted(async () => {
           :class="{ 'row--disabled': result.playable === false }"
         >
           <img
-            :src="getCoverUrl(result.id)"
+            :src="trackCoverUrl(result)"
             :alt="result.title"
             class="row__cover"
             loading="lazy"

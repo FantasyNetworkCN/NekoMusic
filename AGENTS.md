@@ -213,7 +213,9 @@ cd frontend && npm run build    # 产物输出到 ../backend/src/main/resources/
 | `/sitemap.xml`、`.txt`（robots/llms 等） | `public, max-age=86400` | 一天 |
 | 静态固定资源（png/ico/svg/js/css/字体/webmanifest/安装包 .exe/.pak/.deb 等） | `public, max-age=15552000` | 六个月 |
 | 带内容哈希的 `/assets/*` | `public, max-age=15552000, immutable` | 六个月 + immutable |
-| 音频、封面、客户端安装包（磁盘文件） | `HttpResourceCache.applyFileCachingHeaders(...)` | 六个月 + `must-revalidate` + ETag/Last-Modified |
+| 音频、客户端安装包（磁盘文件） | `HttpResourceCache.applyFileCachingHeaders(...)` | 六个月 + `must-revalidate` + ETag/Last-Modified |
+| 带当前 `v` 版本的封面 URL | `HttpResourceCache.CACHE_CONTROL_COVER_VERSIONED` | 六个月 + `immutable`；版本变化后 URL 随之变化 |
+| 未带版本或版本过期的封面 URL | `HttpResourceCache.CACHE_CONTROL_COVER` | `max-age=0, must-revalidate`，禁止命中旧封面 |
 | `index.html`、`sw.js` | `no-cache` + ETag/Last-Modified | 必须能及时发版，靠 304 再校验 |
 
 - 新增磁盘媒体/文件响应时，优先复用 `HttpResourceCache`（自动带 ETag、Last-Modified、`If-None-Match → 304`、

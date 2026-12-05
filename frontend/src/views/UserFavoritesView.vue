@@ -19,6 +19,7 @@ import { useAuth } from '@/composables/useAuth'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
 import { t } from '@/i18n'
+import { musicCoverUrl } from '@/utils/coverImage'
 
 const toast = useToast()
 const { token: authToken } = useAuth()
@@ -106,7 +107,7 @@ async function removeFavorite(musicId) {
   }
 }
 
-const getCoverUrl = (musicId) => `${API_CONFIG.BASE_URL}/api/music/cover/${musicId}`
+const getCoverUrl = (music) => musicCoverUrl(music)
 
 function handleImageError(event) {
   event.target.src = `${API_CONFIG.BASE_URL}/api/music/cover/0`
@@ -160,7 +161,7 @@ watch(authToken, (token) => {
     <div v-else class="list">
       <article v-for="music in favorites" :key="music.id" class="row">
         <img
-          :src="getCoverUrl(music.id)"
+          :src="getCoverUrl(music)"
           :alt="music.title"
           class="row__cover"
           loading="lazy"
