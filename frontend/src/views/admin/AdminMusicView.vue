@@ -216,13 +216,25 @@
             <tr v-for="music in paginatedMusicList()" :key="music.id">
               <td class="cell-dim">{{ music.id }}</td>
               <td>
-                <img
-                  :src="getCoverUrl(music)"
-                  :alt="music.title"
-                  class="cell-cover"
-                  loading="lazy"
-                  @error="handleImageError"
-                />
+                <button
+                  type="button"
+                  class="cell-cover-btn"
+                  :class="{ 'cell-cover-btn--active': isCurrentMusic(music.id) }"
+                  :title="isCurrentMusic(music.id) ? '正在播放' : `播放：${music.title}`"
+                  :aria-label="isCurrentMusic(music.id) ? '正在播放' : `播放：${music.title}`"
+                  @click="playMusic(music)"
+                >
+                  <img
+                    :src="getCoverUrl(music)"
+                    :alt="music.title"
+                    class="cell-cover"
+                    loading="lazy"
+                    @error="handleImageError"
+                  />
+                  <span class="cell-cover-btn__hint" aria-hidden="true">
+                    <NIcon :name="isCurrentMusic(music.id) ? 'volume-2' : 'play'" :size="18" />
+                  </span>
+                </button>
               </td>
               <td class="cell-strong">
                 <AutoScrollText :text="music.title" :max-width="240" />
@@ -244,13 +256,6 @@
               </td>
               <td class="cell-dim">{{ formatDate(music.createdAt) }}</td>
               <td class="cell-actions">
-                <NButton
-                  size="sm"
-                  :variant="isCurrentMusic(music.id) ? 'primary' : 'secondary'"
-                  :icon="isCurrentMusic(music.id) ? 'volume-2' : 'play'"
-                  :title="isCurrentMusic(music.id) ? '正在播放' : '播放'"
-                  @click="playMusic(music)"
-                />
                 <NButton
                   v-if="canEditMusic"
                   size="sm"
@@ -347,10 +352,19 @@ const toPlayerTrack = (music) => ({
 
 /** 播放交给底部迷你播放器；队列取当前筛选结果，保证上一首 / 下一首可用 */
 const playMusic = (music) => {
-  const queue = filteredMusicList.value.length
-    ? filteredMusicList.value.map(toPlayerTrack)
-    : [toPlayerTrack(music)]
-  playTrackInList(toPlayerTrack(music), queue)
+  if (!music || music.id == null) return
+  if (music.playable === false) {
+    toast.error('该音乐已禁止播放')
+    return
+  }
+  try {
+    const queue = (filteredMusicList.value.length ? filteredMusicList.value : [music]).map(toPlayerTrack)
+    playTrackInList(toPlayerTrack(music), queue)
+    toast.success(`已开始播放：${music.title}`)
+  } catch (error) {
+    console.error('播放音乐失败:', error)
+    toast.error(error?.message || '播放失败')
+  }
 }
 
 // 切换侧边栏
@@ -1765,6 +1779,51 @@ const handleImageError = (event) => {
   object-fit: cover;
   border: 1px solid var(--n-line-subtle);
   display: block;
+}
+
+.cell-cover-btn {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: var(--n-radius-xs);
+  cursor: pointer;
+  line-height: 0;
+}
+
+.cell-cover-btn:focus-visible {
+  outline: 2px solid var(--n-accent);
+  outline-offset: 2px;
+}
+
+.cell-cover-btn__hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--n-radius-xs);
+  background: rgba(8, 12, 18, 0.52);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--n-duration-fast) var(--n-ease);
+}
+
+.cell-cover-btn:hover .cell-cover-btn__hint,
+.cell-cover-btn:focus-visible .cell-cover-btn__hint,
+.cell-cover-btn--active .cell-cover-btn__hint {
+  opacity: 1;
+}
+
+.cell-cover-btn--active .cell-cover-btn__hint {
+  background: rgba(95, 208, 224, 0.55);
+}
+
+@media (hover: none) {
+  .cell-cover-btn__hint {
+    opacity: 1;
+  }
 }
 
 .cell-actions {
