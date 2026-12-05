@@ -15,9 +15,9 @@
         </header>
 
         <div class="auth__body">
-          <div v-if="isLoading" class="auth__checking">
-            <NSpinner :size="24" />
-            <span>正在确认 NekoAuth 权限…</span>
+          <div v-if="isLoading" class="auth__checking" role="status" aria-busy="true" aria-label="正在确认 NekoAuth 权限">
+            <NSkeleton width="100%" height="46" radius="12" />
+            <NSkeleton width="64%" height="12" />
           </div>
           <template v-else>
             <p class="auth__hint">后台不再提供独立管理员账号和密码。</p>
@@ -43,7 +43,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NSpinner } from '@/ui'
+import { NButton, NSkeleton } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { openAuthDialog } from '@/composables/useAuthDialog'
 import { clearAdminIdentity, refreshAdminIdentity } from '@/api/adminAuth.js'
@@ -197,12 +197,11 @@ onMounted(checkAccess)
 
 .auth__checking {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
   gap: var(--n-space-3);
   min-height: 92px;
-  color: var(--n-text-muted);
-  font-size: var(--n-text-sm);
 }
 
 .auth__hint {

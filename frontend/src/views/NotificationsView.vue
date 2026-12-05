@@ -13,7 +13,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NSpinner } from '@/ui'
+import { NButton, NCard, NSkeleton } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -203,9 +203,15 @@ function handleStorageChange(event) {
       </NButton>
     </template>
 
-    <div v-if="loading" class="notice__loading">
-      <NSpinner :size="24" />
-      <p>{{ $t('notifications.loading') }}</p>
+    <div v-if="loading" class="notice__skeleton" role="status" aria-busy="true" :aria-label="$t('notifications.loading')">
+      <div v-for="i in 6" :key="i" class="notice__skeleton-item">
+        <NSkeleton circle width="8" height="8" />
+        <div class="notice__skeleton-body">
+          <NSkeleton :width="i % 2 ? '46%' : '38%'" height="14" />
+          <NSkeleton :width="i % 3 ? '72%' : '64%'" height="12" />
+          <NSkeleton width="24%" height="10" />
+        </div>
+      </div>
     </div>
 
     <NCard v-else-if="isEmpty" pad="lg" class="notice__empty">
@@ -247,13 +253,28 @@ function handleStorageChange(event) {
 </template>
 
 <style scoped>
-.notice__loading {
+.notice__skeleton {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: var(--n-space-2);
+}
+
+.notice__skeleton-item {
+  display: flex;
+  align-items: flex-start;
   gap: var(--n-space-3);
-  padding: var(--n-space-8) 0;
-  color: var(--n-text-muted);
+  padding: var(--n-space-4);
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius-lg);
+  background: var(--n-surface);
+}
+
+.notice__skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
 }
 
 .notice__empty {

@@ -5,9 +5,21 @@
       <p class="subpage__desc">审核用户上传的音乐，通过审核后将自动添加到音乐库中</p>
     </header>
 
-    <div v-if="isLoading" class="state">
-      <NSpinner :size="28" />
-      <p>正在加载待审核列表…</p>
+    <div v-if="isLoading" class="list" role="status" aria-busy="true" aria-label="正在加载待审核列表">
+      <NCard v-for="i in 3" :key="i" pad="md" class="audit-skeleton">
+        <div class="audit-skeleton__head">
+          <NSkeleton width="64" height="64" radius="10" />
+          <div class="audit-skeleton__copy">
+            <NSkeleton width="46%" height="16" />
+            <NSkeleton width="28%" height="12" />
+            <NSkeleton width="60%" height="12" />
+          </div>
+        </div>
+        <div class="audit-skeleton__actions">
+          <NSkeleton width="88" height="30" radius="10" />
+          <NSkeleton width="88" height="30" radius="10" />
+        </div>
+      </NCard>
     </div>
 
     <NCard v-else-if="pendingUploads.length === 0" pad="lg" class="state state--empty">
@@ -149,10 +161,16 @@
                 </div>
               </div>
 
-              <p v-else class="lyrics__empty">
-                <template v-if="loadingLyrics[upload.id]">加载歌词中…</template>
-                <template v-else>无歌词</template>
-              </p>
+              <div
+                v-else-if="loadingLyrics[upload.id]"
+                class="lyrics__loading-skel"
+                role="status"
+                aria-busy="true"
+                aria-label="加载歌词中"
+              >
+                <NSkeleton v-for="i in 5" :key="i" :width="i % 3 === 0 ? '82%' : '96%'" height="11" />
+              </div>
+              <p v-else class="lyrics__empty">无歌词</p>
             </div>
           </section>
         </div>
@@ -232,7 +250,7 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { useToast } from '@/composables/useToast'
 import { parseLyricsPayload } from '@/utils/lyrics.js'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner, NTag } from '@/ui'
+import { NButton, NCard, NInput, NModal, NSkeleton, NSpinner, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 
 const toast = useToast()
@@ -975,6 +993,34 @@ onMounted(() => {
 
 .state--empty :deep(.n-icon) {
   color: var(--n-text-faint);
+}
+
+.audit-skeleton__head {
+  display: flex;
+  align-items: center;
+  gap: var(--n-space-4);
+}
+
+.audit-skeleton__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.audit-skeleton__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--n-space-2);
+  margin-top: var(--n-space-4);
+}
+
+.lyrics__loading-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-3);
+  padding: var(--n-space-3) 0;
 }
 
 /* ==================== 审核卡片 ==================== */

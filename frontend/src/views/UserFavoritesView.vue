@@ -11,7 +11,8 @@ import { ref, onMounted, watch } from 'vue'
 import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard, NModal, NSpinner } from '@/ui'
+import { NButton, NCard, NModal } from '@/ui'
+import TrackListSkeleton from '@/components/TrackListSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { openAuthDialog } from '@/composables/useAuthDialog'
@@ -145,9 +146,7 @@ watch(authToken, (token) => {
     </header>
 
     <!-- 加载 -->
-    <div v-if="loading" class="state">
-      <NSpinner :size="28" />
-    </div>
+    <TrackListSkeleton v-if="loading" :rows="8" :cover="56" />
 
     <!-- 空状态 -->
     <NCard v-else-if="!favorites.length" pad="lg" class="empty">
@@ -227,12 +226,6 @@ watch(authToken, (token) => {
   margin: 0;
   color: var(--n-text-muted);
   font-size: var(--n-text-sm);
-}
-
-.state {
-  display: flex;
-  justify-content: center;
-  padding: var(--n-space-16) 0;
 }
 
 /* ===== 空状态 ===== */

@@ -47,7 +47,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner } from '@/ui'
+import { NButton, NCard, NInput, NModal } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { fetchVipPricing, replaceVipPricing } from '@/api/vipPricing.js'
 

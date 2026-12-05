@@ -26,7 +26,12 @@
         <NButton size="sm" variant="primary" @click="createDraftFile">确定</NButton>
       </div>
 
-      <div v-if="isLoadingTree" class="files__state">正在加载…</div>
+      <div v-if="isLoadingTree" class="files__skeleton" role="status" aria-busy="true" aria-label="正在加载歌词文件">
+        <div v-for="i in 7" :key="i" class="files__skeleton-row">
+          <NSkeleton circle width="14" height="14" />
+          <NSkeleton :width="i % 3 === 0 ? '56%' : '72%'" height="12" />
+        </div>
+      </div>
       <div v-else-if="visibleNodes.length === 0" class="files__state">暂无歌词文件</div>
       <nav v-else class="tree" aria-label="歌词文件树">
         <button
@@ -137,7 +142,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner, NTag } from '@/ui'
+import { NButton, NCard, NInput, NModal, NSkeleton, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import API_CONFIG from '@/config/apiConfig.js'
 
@@ -552,6 +557,19 @@ const syncEditorScroll = () => {
 .files__new :deep(.n-input) {
   flex: 1;
   min-width: 0;
+}
+
+.files__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-3);
+  padding: var(--n-space-3) var(--n-space-2);
+}
+
+.files__skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--n-space-3);
 }
 
 .files__state {

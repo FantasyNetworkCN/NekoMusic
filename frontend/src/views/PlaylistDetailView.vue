@@ -53,9 +53,15 @@
       </section>
 
       <!-- 加载 -->
-      <div v-if="loading" class="state">
-        <NSpinner :size="28" />
-      </div>
+      <TrackListSkeleton
+        v-if="loading"
+        :rows="6"
+        :show-index="true"
+        :cover="48"
+        :show-duration="true"
+        :actions="1"
+        dense
+      />
 
       <!-- 曲目列表 -->
       <div v-else-if="musicList.length > 0" class="list">
@@ -169,7 +175,8 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard, NInput, NModal, NSpinner } from '@/ui'
+import { NButton, NCard, NInput, NModal } from '@/ui'
+import TrackListSkeleton from '@/components/TrackListSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
 import NowPlayingTag from '@/components/NowPlayingTag.vue'
@@ -602,12 +609,6 @@ onMounted(() => {
 }
 
 /* ==================== 状态 ==================== */
-.state {
-  display: flex;
-  justify-content: center;
-  padding: var(--n-space-16) 0;
-}
-
 /* ==================== 曲目列表 ==================== */
 .list {
   display: flex;

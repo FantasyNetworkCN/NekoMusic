@@ -7,9 +7,25 @@
       </p>
     </header>
 
-    <div v-if="isLoading" class="state">
-      <NSpinner :size="28" />
-      <p>正在加载待审核歌词报错…</p>
+    <div v-if="isLoading" class="list" role="status" aria-busy="true" aria-label="正在加载待审核歌词报错">
+      <NCard v-for="i in 3" :key="i" pad="md" class="report-skeleton">
+        <div class="report-skeleton__head">
+          <div class="report-skeleton__copy">
+            <NSkeleton width="18%" height="12" />
+            <NSkeleton width="44%" height="16" />
+            <NSkeleton width="26%" height="12" />
+          </div>
+          <div class="report-skeleton__meta">
+            <NSkeleton width="84" height="11" />
+            <NSkeleton width="96" height="11" />
+          </div>
+        </div>
+        <div class="report-skeleton__stats">
+          <NSkeleton width="64" height="22" radius="11" />
+          <NSkeleton width="84" height="22" radius="11" />
+          <NSkeleton width="96" height="22" radius="11" />
+        </div>
+      </NCard>
     </div>
 
     <NCard v-else-if="reports.length === 0" pad="lg" class="state state--empty">
@@ -54,7 +70,15 @@
         </div>
 
         <div v-if="previewId === report.id" class="preview">
-          <div v-if="detailLoading[report.id]" class="preview__state">加载中…</div>
+          <div
+            v-if="detailLoading[report.id]"
+            class="preview__skeleton"
+            role="status"
+            aria-busy="true"
+            aria-label="加载歌词详情"
+          >
+            <NSkeleton v-for="i in 6" :key="i" :width="i % 2 ? '92%' : '78%'" height="12" />
+          </div>
           <LyricsReviewPreview
             v-else-if="details[report.id]"
             :submitted-lines="details[report.id].lines"
@@ -108,7 +132,7 @@ import { useToast } from '@/composables/useToast'
 import { parseLyricsPayload } from '@/utils/lyrics.js'
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner, NTag } from '@/ui'
+import { NButton, NCard, NInput, NModal, NSkeleton, NTag } from '@/ui'
 import LyricsReviewPreview from '@/components/LyricsReviewPreview.vue'
 
 const toast = useToast()
@@ -308,6 +332,43 @@ function parseOriginalContent(content, format) {
   gap: var(--n-space-3);
   padding: var(--n-space-8);
   color: var(--n-text-muted);
+}
+
+.report-skeleton__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--n-space-4);
+}
+
+.report-skeleton__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.report-skeleton__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--n-space-2);
+  flex: none;
+}
+
+.report-skeleton__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--n-space-2);
+  margin-top: var(--n-space-4);
+}
+
+.preview__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-3);
+  padding: var(--n-space-4);
 }
 
 .list {

@@ -9,7 +9,8 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard, NSpinner } from '@/ui'
+import { NButton, NCard } from '@/ui'
+import TrackListSkeleton from '@/components/TrackListSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -118,9 +119,7 @@ onMounted(fetchRanking)
       </NButton>
     </header>
 
-    <div v-if="loading" class="state">
-      <NSpinner :size="28" />
-    </div>
+    <TrackListSkeleton v-if="loading" :rows="8" :show-index="true" :cover="56" />
 
     <NCard v-else-if="!rankingList.length" pad="lg" class="empty">
       <span class="empty__icon"><NIcon name="trophy" :size="26" /></span>
@@ -187,12 +186,6 @@ onMounted(fetchRanking)
   margin: 0;
   color: var(--n-text-muted);
   font-size: var(--n-text-sm);
-}
-
-.state {
-  display: flex;
-  justify-content: center;
-  padding: var(--n-space-16) 0;
 }
 
 .empty {

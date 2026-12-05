@@ -79,7 +79,7 @@ import { ref, onMounted, onActivated, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner } from '@/ui'
+import { NButton, NCard, NInput, NModal } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import {
   Chart as ChartJS,

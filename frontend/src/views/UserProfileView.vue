@@ -113,9 +113,32 @@
       </div>
     </div>
 
-    <div v-else-if="profileLoading" class="profile profile--loading">
-      <NSpinner :size="28" />
-      <p class="profile__hint">{{ $t('common.loading') }}</p>
+    <div
+      v-else-if="profileLoading"
+      class="profile"
+      role="status"
+      aria-busy="true"
+      :aria-label="$t('common.loading')"
+    >
+      <header class="profile__head">
+        <NSkeleton circle width="120" height="120" />
+        <div class="profile-skeleton__ident">
+          <NSkeleton width="42%" height="24" />
+          <NSkeleton width="56%" height="14" />
+          <NSkeleton width="34%" height="12" />
+        </div>
+      </header>
+      <div class="profile-skeleton__tabs">
+        <NSkeleton width="96" height="34" radius="10" />
+        <NSkeleton width="96" height="34" radius="10" />
+      </div>
+      <div class="profile-skeleton__panel">
+        <NSkeleton width="24%" height="16" />
+        <div v-for="i in 5" :key="i" class="profile-skeleton__row">
+          <NSkeleton width="18%" height="12" />
+          <NSkeleton :width="i % 2 ? '42%' : '34%'" height="12" />
+        </div>
+      </div>
     </div>
 
     <div v-else class="profile profile--loading">
@@ -131,7 +154,7 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { useToast } from '@/composables/useToast'
 import { t, locale } from '@/i18n'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NSpinner } from '@/ui'
+import { NButton, NSkeleton } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { formatVipExpiresAt, syncUserVipFromPlaylistsApi, USER_VIP_SYNC_EVENT } from '@/utils/userVip.js'
 import { avatarUrl, useAvatarVersion } from '@/utils/userAvatar.js'
@@ -283,6 +306,44 @@ const handleAvatarError = (event) => {
 .profile__hint {
   margin: 0;
   color: var(--n-text-dim);
+}
+
+.profile-skeleton__ident {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-3);
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-skeleton__tabs {
+  display: flex;
+  gap: var(--n-space-2);
+  margin-bottom: var(--n-space-5);
+}
+
+.profile-skeleton__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-4);
+  padding: clamp(20px, 3vw, 28px);
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius-xl);
+  background: var(--n-surface);
+}
+
+.profile-skeleton__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--n-space-4);
+  padding-bottom: var(--n-space-3);
+  border-bottom: 1px solid var(--n-line-subtle);
+}
+
+.profile-skeleton__row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
 }
 
 /* ==================== 头部 ==================== */

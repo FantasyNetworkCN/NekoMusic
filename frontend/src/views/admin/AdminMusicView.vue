@@ -193,8 +193,26 @@
         </div>
       </header>
 
-      <div v-if="isLoading" class="state">
-        <NSpinner :size="26" />
+      <div
+        v-if="isLoading"
+        class="table-skeleton-wrap"
+        role="status"
+        aria-busy="true"
+        aria-label="加载中"
+      >
+        <div class="table-skeleton">
+          <div v-for="i in 8" :key="i" class="table-skeleton__row">
+            <NSkeleton width="26" height="12" />
+            <NSkeleton width="44" height="44" radius="8" />
+            <NSkeleton :width="i % 2 ? '70%' : '55%'" height="12" />
+            <NSkeleton :width="i % 3 ? '60%' : '45%'" height="12" />
+            <NSkeleton :width="i % 2 ? '65%' : '50%'" height="12" />
+            <NSkeleton width="34" height="12" />
+            <NSkeleton width="36" height="20" radius="10" />
+            <NSkeleton width="70" height="12" />
+            <NSkeleton width="112" height="30" radius="10" />
+          </div>
+        </div>
       </div>
 
       <div v-else class="table-wrap">
@@ -327,7 +345,7 @@ import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner, NSwitch, NTag } from '@/ui'
+import { NButton, NCard, NInput, NModal, NSkeleton, NSwitch, NTag } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { musicCoverUrl } from '@/utils/coverImage'
 import AutoScrollText from '@/components/AutoScrollText.vue'
@@ -1713,10 +1731,24 @@ const handleImageError = (event) => {
   font-size: var(--n-text-xs);
 }
 
-.state {
-  display: flex;
-  justify-content: center;
-  padding: var(--n-space-12) 0;
+.table-skeleton-wrap {
+  overflow: hidden;
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius-lg);
+  background: var(--n-surface-sunken);
+}
+
+.table-skeleton__row {
+  display: grid;
+  grid-template-columns: 40px 44px minmax(120px, 1.6fr) minmax(90px, 1fr) minmax(100px, 1.1fr) 50px 60px 90px 130px;
+  align-items: center;
+  gap: var(--n-space-4);
+  padding: var(--n-space-3) var(--n-space-4);
+  border-bottom: 1px solid var(--n-line-subtle);
+}
+
+.table-skeleton__row:last-child {
+  border-bottom: none;
 }
 
 .state-empty {

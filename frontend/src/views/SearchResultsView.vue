@@ -18,7 +18,8 @@ import API_CONFIG from '@/config/apiConfig.js'
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard, NSpinner } from '@/ui'
+import { NButton, NCard } from '@/ui'
+import TrackListSkeleton from '@/components/TrackListSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTrack, playTracks, isCurrentMusic } from '@/composables/usePlaybackBridge'
@@ -366,10 +367,7 @@ onMounted(async () => {
     </header>
 
     <!-- 加载 -->
-    <div v-if="searchQuery && searchLoading" class="state">
-      <NSpinner :size="28" />
-      <p>{{ $t('search.searching') }}</p>
-    </div>
+    <TrackListSkeleton v-if="searchQuery && searchLoading" :rows="6" :cover="48" />
 
     <!-- 未输入关键词 -->
     <NCard v-else-if="!searchQuery" pad="lg" class="empty">
@@ -576,15 +574,6 @@ onMounted(async () => {
 }
 
 /* ===== 状态 ===== */
-.state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--n-space-4);
-  padding: var(--n-space-16) 0;
-  color: var(--n-text-muted);
-}
-
 .empty {
   display: flex;
   flex-direction: column;

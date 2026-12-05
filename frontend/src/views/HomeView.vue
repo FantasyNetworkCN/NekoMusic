@@ -16,7 +16,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import API_CONFIG from '@/config/apiConfig.js'
 import NIcon from '@/icons/NIcon.vue'
 import QualityBadge from '@/components/QualityBadge.vue'
-import { NButton, NCard, NSpinner } from '@/ui'
+import { NButton, NCard, NSkeleton } from '@/ui'
+import CardGridSkeleton from '@/components/CardGridSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { useToast } from '@/composables/useToast'
 import { playTracks, playTrackInList, isCurrentMusic } from '@/composables/usePlaybackBridge'
@@ -277,8 +278,14 @@ onUnmounted(() => {
       </div>
       <div class="home-head__meta">
         <span class="home-head__meta-label">{{ hasDaily ? $t('home.dailyBadge') : $t('home.hotTopBadge') }}</span>
-        <strong>{{ heroFeature?.title || $t('common.loading') }}</strong>
-        <small>{{ heroFeature?.artist || 'Neko Music' }}</small>
+        <template v-if="heroFeature">
+          <strong>{{ heroFeature.title }}</strong>
+          <small>{{ heroFeature.artist }}</small>
+        </template>
+        <template v-else>
+          <NSkeleton width="140" height="16" />
+          <NSkeleton width="76" height="11" />
+        </template>
       </div>
     </header>
 
@@ -367,10 +374,13 @@ onUnmounted(() => {
             />
           </header>
 
-          <div v-if="playlistLoading && !recommendedPlaylists.length" class="playlist-state">
-            <NSpinner :size="24" />
-            <span>{{ $t('home.playlistLoading') }}</span>
-          </div>
+          <CardGridSkeleton
+            v-if="playlistLoading && !recommendedPlaylists.length"
+            :count="5"
+            :min-width="190"
+            ratio="1 / 1"
+            badge
+          />
           <div v-else-if="recommendedPlaylists.length" class="playlist-grid">
             <RouterLink
               v-for="playlist in recommendedPlaylists"
@@ -439,7 +449,23 @@ onUnmounted(() => {
             </div>
             <NButton variant="ghost" size="sm" icon-after="chevron-right" to="/ranking">{{ $t('common.more') }}</NButton>
           </header>
-          <div v-if="loadingAll" class="side-panel__loading"><NSpinner :size="22" /></div>
+          <div
+            v-if="loadingAll"
+            class="side-panel__skeleton"
+            role="status"
+            aria-busy="true"
+            :aria-label="$t('common.loading')"
+          >
+            <div v-for="i in 6" :key="i" class="side-panel__skeleton-row">
+              <NSkeleton width="16" height="10" radius="3" />
+              <NSkeleton width="40" height="40" radius="10" />
+              <div class="side-panel__skeleton-copy">
+                <NSkeleton :width="i % 2 ? '74%' : '62%'" height="13" />
+                <NSkeleton :width="i % 2 ? '42%' : '52%'" height="11" />
+              </div>
+              <NSkeleton circle width="16" height="16" />
+            </div>
+          </div>
           <div v-else class="rank-list">
             <button
               v-for="(m, i) in hotList.slice(0, 7)"
@@ -1711,10 +1737,26 @@ onUnmounted(() => {
   color: var(--n-accent);
 }
 
-.side-panel__loading {
+.side-panel__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-panel__skeleton-row {
   display: grid;
-  place-items: center;
-  min-height: 300px;
+  grid-template-columns: 22px 40px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 7px 5px;
+}
+
+.side-panel__skeleton-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
 }
 
 .import-panel {

@@ -13,9 +13,21 @@
         </div>
       </header>
 
-      <NCard v-if="loading" pad="lg" class="state">
-        <NSpinner :size="26" />
-        <p>{{ $t('lyricsReport.loading') }}</p>
+      <NCard
+        v-if="loading"
+        pad="lg"
+        class="report-skeleton"
+        role="status"
+        aria-busy="true"
+        :aria-label="$t('lyricsReport.loading')"
+      >
+        <div class="report-skeleton__head">
+          <NSkeleton width="48%" height="18" />
+          <NSkeleton width="32%" height="12" />
+        </div>
+        <div class="report-skeleton__lines">
+          <NSkeleton v-for="i in 6" :key="i" :width="i % 2 ? '100%' : '86%'" height="12" />
+        </div>
       </NCard>
 
       <NCard v-else-if="!music" pad="lg" class="state">
@@ -208,7 +220,7 @@ import {
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
 import { splitTimingUnits } from '@/utils/timingUnits'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NSpinner, NTag } from '@/ui'
+import { NButton, NCard, NInput, NSkeleton, NTag } from '@/ui'
 import KaraokeTimingEditor from '@/components/KaraokeTimingEditor.vue'
 import LyricsPreviewPanel from '@/components/LyricsPreviewPanel.vue'
 import { AmbientBackdrop, PageShell } from '@/layouts'
@@ -514,6 +526,23 @@ async function submitReport() {
   place-items: center;
   gap: var(--n-space-3);
   text-align: center;
+}
+
+.report-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-4);
+}
+
+.report-skeleton__head,
+.report-skeleton__lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--n-space-3);
+}
+
+.report-skeleton__head {
+  gap: var(--n-space-2);
 }
 
 .success__icon {

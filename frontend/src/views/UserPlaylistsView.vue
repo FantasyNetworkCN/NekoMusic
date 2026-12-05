@@ -15,9 +15,7 @@
       </div>
     </header>
 
-    <div v-if="loading" class="state">
-      <NSpinner :size="28" />
-    </div>
+    <CardGridSkeleton v-if="loading" :count="8" :min-width="220" ratio="16 / 10" />
 
     <div v-else-if="playlists.length > 0" class="grid">
       <NCard
@@ -250,6 +248,7 @@ import { avatarUrl } from '@/utils/userAvatar.js'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
 import { NButton, NCard, NInput, NModal, NSelect, NSpinner, NTag } from '@/ui'
+import CardGridSkeleton from '@/components/CardGridSkeleton.vue'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { t } from '@/i18n'
 import { musicCoverUrl } from '@/utils/coverImage'
@@ -906,12 +905,6 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: var(--n-space-3);
-}
-
-.state {
-  display: flex;
-  justify-content: center;
-  padding: var(--n-space-16) 0;
 }
 
 /* ==================== 卡片网格 ==================== */

@@ -207,7 +207,7 @@ import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
 import { useToast } from '@/composables/useToast'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NCard, NInput, NModal, NSpinner } from '@/ui'
+import { NButton, NCard, NInput, NModal } from '@/ui'
 import { PageShell, AmbientBackdrop } from '@/layouts'
 import { t } from '@/i18n'
 

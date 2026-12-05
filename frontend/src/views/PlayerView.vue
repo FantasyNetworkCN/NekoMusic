@@ -111,9 +111,25 @@
         <div class="np__body">
           <!-- 左：封面 + 信息 + 操作 -->
           <section class="np__aside">
-            <div v-if="!currentMusic" class="np__loading">
-              <NSpinner :size="30" />
-              <p>{{ $t('player.loadingTracks') }}</p>
+            <div
+              v-if="!currentMusic"
+              class="np__skeleton"
+              role="status"
+              aria-busy="true"
+              :aria-label="$t('player.loadingTracks')"
+            >
+              <div class="np__skeleton-cover">
+                <NSkeleton width="100%" height="100%" :radius="0" />
+              </div>
+              <div class="np__skeleton-meta">
+                <NSkeleton width="72%" height="20" />
+                <NSkeleton width="42%" height="13" />
+              </div>
+              <div class="np__skeleton-actions">
+                <NSkeleton circle width="46" height="46" />
+                <NSkeleton circle width="46" height="46" />
+                <NSkeleton circle width="46" height="46" />
+              </div>
             </div>
 
             <template v-else>
@@ -351,7 +367,7 @@ import { getUser } from '@/utils/userStore.js'
 import { useToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import NIcon from '@/icons/NIcon.vue'
-import { NButton, NModal, NSpinner } from '@/ui'
+import { NButton, NModal, NSkeleton } from '@/ui'
 import SpectrumCanvas from '@/components/SpectrumCanvas.vue'
 import LyricsWall from '@/components/LyricsWall.vue'
 import AlbumBackground from '@/components/AlbumBackground.vue'
@@ -1631,17 +1647,34 @@ watch(
   overflow-y: auto;
 }
 
-.np__loading {
+.np__skeleton {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--n-space-3);
-  color: var(--n-text-muted);
-  font-size: var(--n-text-sm);
+  gap: var(--n-space-4);
+  width: min(100%, 38vh);
+  padding: var(--n-space-4) 0;
 }
 
-.np__loading p {
-  margin: 0;
+.np__skeleton-cover {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: var(--n-radius-xl);
+}
+
+.np__skeleton-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--n-space-2);
+  width: 100%;
+}
+
+.np__skeleton-actions {
+  display: flex;
+  gap: var(--n-space-3);
+  margin-top: var(--n-space-2);
 }
 
 .np__cover {
