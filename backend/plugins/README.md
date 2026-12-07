@@ -1,0 +1,135 @@
+# NekoMusic 插件
+
+插件是受信任的 Java JAR，运行在后端同一个 JVM 中。管理员上传插件等同于部署任意后端代码：插件可以
+直接调用 `com.neko.music.Main` 暴露的服务、访问数据库/Redis/文件系统/网络，也可以通过字节码 Hook
+修改任意后端方法。这里没有安全沙箱，只安装可信插件。
+
+## 目录
+
+后端以运行目录为基准使用 `./plugins`：
+
+- 本地从 `backend/` 启动：`backend/plugins/`
+- 容器内运行目录为 `/app`：`/app/plugins/`
+
+JAR、`state.json`、`data/<插件ID>/` 都是运行时数据，不提交到 Git。
+
+## JAR 结构
+
+```text
+my-plugin.jar
+├── neko-plugin.json
+└── com/example/MyPlugin.class
+```
+
+`neko-plugin.json`：
+
+```json
+{
+  "apiVersion": 1,
+  "id": "my-plugin",
+  "name": "示例插件",
+  "version": "1.0.0",
+  "mainClass": "com.example.MyPlugin",
+  "description": "示例插件",
+  "author": "Neko"
+}
+```
+
+`id` 只能使用小写字母、数字、点、下划线和连字符，最多 64 字符。
+
+## 生命周期
+
+```java
+package com.example;
+
+import com.neko.music.plugin.api.NekoPlugin;
+import com.neko.music.plugin.api.PluginContext;
+
+public final class MyPlugin implements NekoPlugin {
+    @Override
+    public void onLoad(PluginContext context) {
+        context.logger().info("插件已加载");
+    }
+
+    @Override
+    public void onEnable() {
+    }
+
+    @Override
+    public void onDisable() {
+    }
+
+    @Override
+    public void onUnload() {
+    }
+}
+```
+
+## 路由
+
+注册 `"/hello"` 后，实际地址是 `/api/plugin/my-plugin/hello`。插件卸载时路由自动移除。
+
+```java
+context.routes().get("/hello", (request, response) -> {
+    response.setContentType("application/json;charset=UTF-8");
+    response.getWriter().write("{\"hello\":\"neko\"}");
+});
+```
+
+`/api/plugin/*` 默认带 `Cache-Control: private, no-store`。插件如要覆盖缓存头，需要自行保证契约。
+
+## 方法 Hook
+
+Hook 可以修改参数、返回值与异常，也可以在原方法执行前直接替换结果。目标可以是任意后端方法，
+但不能 Hook JDK 和插件运行时自身。
+
+构造器也支持 Hook，但 `before` 在 `super(...)` / `this(...)` 完成后执行，构造器不能被整体跳过；
+返回值和异常仍可通过 `after` / `error` 处理。静态初始化器只有在注册 Hook 后首次加载类时才会命中。
+
+```java
+import com.neko.music.plugin.api.HookResult;
+import com.neko.music.service.ExampleService;
+
+context.hooks()
+    .target(ExampleService.class)
+    .method("calculate", int.class)
+    .priority(100)
+    .before(call -> {
+        call.arguments()[0] = 42;
+        return HookResult.proceed();
+    })
+    .after((call, result) -> result)
+    .error((call, error) -> error)
+    .install();
+```
+
+- `before` 返回 `HookResult.proceed()`：继续执行原方法。
+- `before` 返回 `HookResult.replace(value)`：跳过原方法并直接返回 `value`。
+- `after` 可以替换返回值。
+- `error` 可以替换抛出的 `Throwable`。
+- 多个插件 Hook 同一方法时按 `priority` 升序执行。
+
+## 事件与调度
+
+```java
+context.events().subscribe(
+    com.neko.music.plugin.api.ServerStartedEvent.class,
+    event -> context.logger().info("HTTP 服务已启动: {}", event.startedAt()));
+
+context.scheduler().scheduleAtFixedRate(
+    () -> context.logger().info("tick"),
+    0, 60, java.util.concurrent.TimeUnit.SECONDS);
+```
+
+插件停用时，调度器、事件订阅、路由与 Hook 都会由宿主统一注销。
+
+## 启动要求
+
+方法 Hook 依赖 Java Agent。项目入口脚本已经使用：
+
+```bash
+java -javaagent:/app/backend.jar -jar /app/backend.jar
+```
+
+如果直接运行后端 JAR 而没有加 `-javaagent:<同一个后端JAR>`，插件生命周期、路由与事件仍然可用，
+但 Hook 注册会明确失败。

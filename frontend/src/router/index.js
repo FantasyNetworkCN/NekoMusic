@@ -429,6 +429,17 @@ const router = createRouter({
           }
         },
         {
+          path: 'plugins',
+          name: 'admin-plugins',
+          component: () => import('@/views/admin/AdminPluginsView.vue'),
+          beforeEnter: adminGuard,
+          meta: {
+            title: '插件管理 - Neko歌姬计划',
+            description: '热加载、热卸载和热重载 Java 插件。',
+            keywords: '插件,热加载,热卸载,后台管理'
+          }
+        },
+        {
           path: 'logs',
           name: 'admin-logs',
           component: () => import('@/views/admin/AdminLogsView.vue'),
@@ -537,6 +548,7 @@ const ROUTE_TITLE_KEYS = {
   'admin-vip-pricing': 'route.adminVipPricing',
   'admin-releases': 'route.adminReleases',
   'admin-settings': 'route.adminSettings',
+  'admin-plugins': 'route.adminPlugins',
   'admin-logs': 'route.adminLogs',
   detail: 'route.detail',
   'together-launch': 'route.togetherLaunch',

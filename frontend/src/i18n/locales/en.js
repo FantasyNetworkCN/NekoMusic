@@ -255,6 +255,7 @@ export default {
     adminVipPricing: 'VIP pricing - NekoMusic',
     adminReleases: 'App releases - NekoMusic',
     adminSettings: 'System settings - NekoMusic',
+    adminPlugins: 'Plugins - NekoMusic',
     adminLogs: 'Audit log - NekoMusic',
     detail: 'Track details - NekoMusic | Free music playback',
     togetherLaunch: 'Open NekoMusic - Listen Together',

@@ -24,6 +24,7 @@ fi
 
 echo "启动 NekoMusic 后端 JAR：$JAR_PATH"
 exec java -server \
+    -javaagent:"$JAR_PATH" \
     --enable-native-access=ALL-UNNAMED \
     -XX:+UseG1GC \
     -XX:MaxGCPauseMillis=25 \
