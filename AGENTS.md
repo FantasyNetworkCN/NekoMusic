@@ -13,6 +13,8 @@
 > 4. API 文档**只写客户端契约，不写安全实现细节**（见「安全防护约定」）。
 > 5. 不提交密钥/本地配置、构建产物，以及与任务无关的子模块指针变动。
 > 6. 源站默认关闭 gzip/压缩，统一交给 CDN（见「HTTP 压缩」）。
+> 7. 插件 API、插件运行时或插件开发体验发生变更时，必须同步独立 SDK 仓库并推送
+>    （见「插件 SDK 同步」）；只改主仓库、不推送 SDK 视为未完成。
 
 ## 项目结构
 
@@ -194,6 +196,39 @@ cd frontend && npm run build    # 产物输出到 ../backend/src/main/resources/
 
 破坏性变更（改路径、改字段名/类型、删除接口）要在文档中显式标注，并说明兼容/迁移方式。
 改动若也影响 `README.md` 的功能描述或示例，记得一并更新。
+
+## 插件 SDK 同步（强约束）
+
+插件 API 与开发文档有独立公开仓库，**主仓库不是唯一事实来源**：
+
+```text
+本地：/home/neko/桌面/projet/NekoMusic-Plugin-SDK
+远端：git@github.com:FantasyNetworkCN/NekoMusic-Plugin-SDK.git
+坐标：cn.nekocore.nekomusic:plugin-api
+公开仓库：https://fantasynetworkcn.github.io/NekoMusic-Plugin-SDK/
+```
+
+只要本次改动涉及以下任一内容，就必须同步 SDK：
+
+- `backend/src/main/java/com/neko/music/plugin/api/` 下的接口、事件、Hook、路由、调度器或
+  `apiVersion`；
+- 插件生命周期、热加载/热卸载、方法 Hook、插件路由、事件总线、插件配置或权限语义；
+- 后台「插件管理」中插件作者可见的契约、错误行为或构建/启动要求；
+- 插件开发文档、示例插件或 Maven/Gradle 接入方式。
+
+同步流程：
+
+1. 将 `backend/src/main/java/com/neko/music/plugin/api/*.java` 的变化同步到 SDK 的
+   `plugin-api/src/main/java/com/neko/music/plugin/api/`，不得只改其中一份。
+2. 同步更新 SDK 的 `README.md`、`examples/hello-plugin/` 或发布说明；示例必须能编译。
+3. 在 SDK 仓库执行 `mvn -B verify`，失败不得推送。
+4. API 契约破坏性变更必须提升 `plugin-api` 版本，并同步调整插件清单中的 `apiVersion`；
+   禁止用新语义偷偷覆盖旧版本。
+5. 在 SDK 仓库使用 SSH 提交并推送 `main`；需要发布新版本时再打 `v*` tag 并推送。
+6. 完成主仓库改动后，再确认 SDK `git status` 干净且提交已推送到 `origin/main`。
+
+**验收口径：**主仓库功能已改、SDK 代码/文档未改，或 SDK 只在本地提交但未推送，均视为本次任务未完成。
+不要提交 SDK 的 `target/`、JAR 构建产物或本地 IDE 文件。
 
 ## HTTP 缓存策略（强约束）
 
