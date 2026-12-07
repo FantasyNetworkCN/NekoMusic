@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import javax.sql.DataSource;
 
 final class PluginContextImpl implements PluginContext {
 
@@ -18,6 +19,7 @@ final class PluginContextImpl implements PluginContext {
     private final Path dataDirectory;
     private final Logger logger;
     private final ObjectMapper objectMapper;
+    private final DataSource dataSource;
     private final ClassLoader classLoader;
     private final PluginHooks hooks;
     private final PluginRoutes routes;
@@ -25,11 +27,13 @@ final class PluginContextImpl implements PluginContext {
     private final PluginEventBus events;
 
     PluginContextImpl(String pluginId, Path dataDirectory, Logger logger, ObjectMapper objectMapper,
-                      ClassLoader classLoader, PluginResources resources, PluginEventBusImpl eventBus) {
+                      DataSource dataSource, ClassLoader classLoader, PluginResources resources,
+                      PluginEventBusImpl eventBus) {
         this.pluginId = pluginId;
         this.dataDirectory = dataDirectory;
         this.logger = logger;
         this.objectMapper = objectMapper;
+        this.dataSource = dataSource;
         this.classLoader = classLoader;
         this.hooks = new PluginHooksImpl(pluginId, HookRegistry.global());
         this.routes = new PluginRoutesImpl(pluginId, resources.routeRegistry());
@@ -60,6 +64,14 @@ final class PluginContextImpl implements PluginContext {
     @Override
     public ObjectMapper objectMapper() {
         return objectMapper;
+    }
+
+    @Override
+    public DataSource dataSource() {
+        if (dataSource == null) {
+            throw new IllegalStateException("插件数据库连接池尚未初始化");
+        }
+        return dataSource;
     }
 
     @Override

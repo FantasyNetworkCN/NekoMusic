@@ -6,6 +6,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -175,6 +176,14 @@ public class DatabaseManager {
 
     public Connection getConnection() throws SQLException {
         return dataSource.getConnection();
+    }
+
+    /** 供受信任插件使用的标准 JDBC 数据源；插件不得关闭连接池。 */
+    public DataSource dataSource() {
+        if (dataSource == null) {
+            throw new IllegalStateException("数据库连接池尚未初始化");
+        }
+        return dataSource;
     }
 
     public void close() {

@@ -46,7 +46,7 @@ https://fantasynetworkcn.github.io/NekoMusic-Plugin-SDK/
 ```
 
 ```text
-cn.nekocore.nekomusic:plugin-api:1.0.0
+cn.nekocore.nekomusic:plugin-api:1.0.1
 ```
 
 Maven：
@@ -62,7 +62,7 @@ Maven：
 <dependency>
   <groupId>cn.nekocore.nekomusic</groupId>
   <artifactId>plugin-api</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1</version>
   <scope>provided</scope>
 </dependency>
 ```
@@ -75,7 +75,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("cn.nekocore.nekomusic:plugin-api:1.0.0")
+    compileOnly("cn.nekocore.nekomusic:plugin-api:1.0.1")
 }
 ```
 
@@ -127,7 +127,32 @@ context.routes().get("/hello", (request, response) -> {
 });
 ```
 
+需要固定路径时注册绝对路由，不需要直接操作 Jetty：
+
+```java
+context.routes().getAbsolute("/api/ad", (request, response) -> {
+    response.setContentType("application/json;charset=UTF-8");
+    response.getWriter().write("{\"ok\":true}");
+});
+```
+
+`/api/admin`、`/api/plugin`、`/sso`、`/update` 为保留路径，插件不能覆盖。绝对路由在插件卸载时
+同样会自动移除。
+
 `/api/plugin/*` 默认带 `Cache-Control: private, no-store`。插件如要覆盖缓存头，需要自行保证契约。
+
+## 数据库
+
+`PluginContext.dataSource()` 提供主库标准 JDBC `DataSource`，插件无需依赖后端数据库实现：
+
+```java
+try (var connection = context.dataSource().getConnection();
+     var statement = connection.prepareStatement("SELECT 1")) {
+    statement.execute();
+}
+```
+
+插件不得关闭全局连接池。涉及业务数据修改时，应自行使用事务并遵守当前数据库结构。
 
 ## 方法 Hook
 

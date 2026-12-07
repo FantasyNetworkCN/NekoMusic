@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
+import javax.sql.DataSource;
 
 /** 单个插件实例可用的宿主能力。 */
 public interface PluginContext {
@@ -16,6 +17,9 @@ public interface PluginContext {
     Logger logger();
 
     ObjectMapper objectMapper();
+
+    /** 主库标准 JDBC 数据源；由 NekoMusic 连接池提供，插件不得关闭。 */
+    DataSource dataSource();
 
     PluginHooks hooks();
 

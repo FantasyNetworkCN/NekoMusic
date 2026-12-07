@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 
 /** 插件目录、生命周期、路由与 Hook 的总协调器。 */
 public final class PluginManager {
@@ -46,6 +47,7 @@ public final class PluginManager {
     private final Path dataRoot;
     private final Path backups;
     private final ObjectMapper mapper;
+    private final DataSource dataSource;
     private final HookRegistry hookRegistry = HookRegistry.global();
     private final PluginRouteRegistry routeRegistry = new PluginRouteRegistry();
     private final PluginEventBusImpl eventBus = new PluginEventBusImpl();
@@ -54,10 +56,15 @@ public final class PluginManager {
     private final ReentrantLock mutationLock = new ReentrantLock();
 
     public PluginManager(Path root, ObjectMapper mapper) {
+        this(root, mapper, null);
+    }
+
+    public PluginManager(Path root, ObjectMapper mapper, DataSource dataSource) {
         this.root = root.toAbsolutePath().normalize();
         this.dataRoot = this.root.resolve("data");
         this.backups = this.root.resolve(".backups");
         this.mapper = mapper;
+        this.dataSource = dataSource;
         this.stateStore = new PluginStateStore(this.root.resolve("state.json"), mapper, logger);
     }
 
@@ -256,6 +263,10 @@ public final class PluginManager {
         return routeRegistry.find(pluginId, method, path);
     }
 
+    public com.neko.music.plugin.api.PluginRouteHandler findAbsoluteRoute(String method, String path) {
+        return routeRegistry.findAbsolute(method, path);
+    }
+
     public void shutdown() {
         mutationLock.lock();
         try {
@@ -315,7 +326,7 @@ public final class PluginManager {
             resources = new PluginResources(managed.descriptor.id(), hookRegistry,
                     routeRegistry, eventBus, pluginLogger);
             PluginContext context = new PluginContextImpl(managed.descriptor.id(),
-                    dataRoot.resolve(managed.descriptor.id()), pluginLogger, mapper, loader,
+                    dataRoot.resolve(managed.descriptor.id()), pluginLogger, mapper, dataSource, loader,
                     resources, eventBus);
 
             instance.onLoad(context);

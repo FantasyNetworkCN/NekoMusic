@@ -4,6 +4,7 @@ import com.neko.music.plugin.api.PluginException;
 import com.neko.music.plugin.api.PluginRouteHandler;
 
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -14,6 +15,14 @@ public final class PluginRouteRegistry {
     }
 
     private final Map<String, Route> routes = new ConcurrentHashMap<>();
+    private final Map<String, Route> absoluteRoutes = new ConcurrentHashMap<>();
+
+    private static final List<String> RESERVED_ABSOLUTE_PATHS = List.of(
+            "/api/admin",
+            "/api/plugin",
+            "/sso",
+            "/update"
+    );
 
     public void register(String pluginId, String method, String path, PluginRouteHandler handler)
             throws PluginException {
@@ -27,6 +36,26 @@ public final class PluginRouteRegistry {
         Route previous = routes.putIfAbsent(key, route);
         if (previous != null) {
             throw new PluginException("路由已被占用: " + normalizedMethod + " " + normalizedPath);
+        }
+    }
+
+    public void registerAbsolute(String pluginId, String method, String path, PluginRouteHandler handler)
+            throws PluginException {
+        String normalizedMethod = method == null ? "" : method.trim().toUpperCase(Locale.ROOT);
+        if (normalizedMethod.isEmpty() || handler == null) {
+            throw new PluginException("路由方法或处理器为空");
+        }
+        String normalizedPath = normalizePath(path);
+        for (String reserved : RESERVED_ABSOLUTE_PATHS) {
+            if (normalizedPath.equals(reserved) || normalizedPath.startsWith(reserved + "/")) {
+                throw new PluginException("绝对路由不能覆盖保留路径: " + normalizedPath);
+            }
+        }
+        String key = normalizedMethod + " " + normalizedPath;
+        Route route = new Route(pluginId, normalizedPath, handler);
+        Route previous = absoluteRoutes.putIfAbsent(key, route);
+        if (previous != null) {
+            throw new PluginException("绝对路由已被占用: " + normalizedMethod + " " + normalizedPath);
         }
     }
 
@@ -45,9 +74,26 @@ public final class PluginRouteRegistry {
         return route.handler();
     }
 
+    public PluginRouteHandler findAbsolute(String method, String path) {
+        String normalizedMethod = method == null ? "" : method.toUpperCase(Locale.ROOT);
+        String normalizedPath;
+        try {
+            normalizedPath = normalizePath(path);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        Route route = absoluteRoutes.get(normalizedMethod + " " + normalizedPath);
+        return route == null ? null : route.handler();
+    }
+
     public int count(String pluginId) {
         int count = 0;
         for (Route route : routes.values()) {
+            if (route.pluginId().equals(pluginId)) {
+                count++;
+            }
+        }
+        for (Route route : absoluteRoutes.values()) {
             if (route.pluginId().equals(pluginId)) {
                 count++;
             }
@@ -57,6 +103,7 @@ public final class PluginRouteRegistry {
 
     public void removePlugin(String pluginId) {
         routes.entrySet().removeIf(entry -> entry.getValue().pluginId().equals(pluginId));
+        absoluteRoutes.entrySet().removeIf(entry -> entry.getValue().pluginId().equals(pluginId));
     }
 
     private static String normalizePath(String path) {

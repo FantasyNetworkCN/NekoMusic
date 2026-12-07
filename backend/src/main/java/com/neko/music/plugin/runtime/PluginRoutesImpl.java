@@ -23,4 +23,13 @@ public final class PluginRoutesImpl implements PluginRoutes {
             throw new PluginException(e.getMessage(), e);
         }
     }
+
+    @Override
+    public void absolute(String method, String path, PluginRouteHandler handler) throws PluginException {
+        try {
+            registry.registerAbsolute(pluginId, method, path, handler);
+        } catch (IllegalArgumentException e) {
+            throw new PluginException(e.getMessage(), e);
+        }
+    }
 }
