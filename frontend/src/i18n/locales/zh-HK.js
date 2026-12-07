@@ -206,6 +206,7 @@ export default {
     adminVipPricing: 'VIP 價目 - Neko歌姬計劃',
     adminReleases: '用戶端更新 - Neko歌姬計劃',
     adminSettings: '系統設定 - Neko歌姬計劃',
+    adminPlugins: '外掛管理 - Neko歌姬計劃',
     adminLogs: '操作日誌 - Neko歌姬計劃',
     detail: '音樂詳情 - Neko歌姬計劃 | 免費音樂播放',
     togetherLaunch: '開啟 NekoMusic - 一起聽',

@@ -66,6 +66,9 @@ const navGroups = computed(() => {
   if (hasPermission('settings_view')) {
     ops.push({ to: '/admin/settings', icon: 'settings', label: '系统设置' })
   }
+  if (hasPermission('settings_view')) {
+    ops.push({ to: '/admin/plugins', icon: 'puzzle', label: '插件管理' })
+  }
   if (hasPermission('operation_log_view')) {
     // 操作日志 = 后台写操作留痕（改了什么、谁改的）；访问日志在「安全」页里
     ops.push({ to: '/admin/logs', icon: 'clipboard-check', label: '操作日志' })

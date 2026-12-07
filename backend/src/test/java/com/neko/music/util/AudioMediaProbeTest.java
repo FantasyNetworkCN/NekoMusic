@@ -62,6 +62,17 @@ class AudioMediaProbeTest {
     }
 
     @Test
+    void acceptsFlacWithAttachedCover() throws Exception {
+        assumeTrue(hasFfmpeg(), "需要 ffmpeg");
+        Path file = tempDir.resolve("covered.flac");
+        createCoveredFlac(file);
+
+        AudioMediaProbe.Result result = AudioMediaProbe.detectAndValidate(file, "flac");
+        assertTrue(result.valid(), result.errorMessage());
+        assertEquals("flac", result.media().format());
+    }
+
+    @Test
     void rejectsUnsupportedExtensionEvenWhenAudioIsValid() throws Exception {
         assumeTrue(hasFfmpeg(), "需要 ffmpeg");
         Path mp3 = tempDir.resolve("sample.mp3");
@@ -80,6 +91,28 @@ class AudioMediaProbeTest {
                 "-c:a", codec, "-f", muxer, file.toString())
                 .start();
         assumeTrue(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0);
+        assertTrue(Files.size(file) > 0);
+    }
+
+    private void createCoveredFlac(Path file) throws Exception {
+        Path cover = tempDir.resolve("cover.png");
+        Process coverProcess = new ProcessBuilder(
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=red:s=32x32:d=1",
+                "-frames:v", "1", cover.toString())
+                .start();
+        assumeTrue(coverProcess.waitFor(30, TimeUnit.SECONDS) && coverProcess.exitValue() == 0);
+
+        Process audioProcess = new ProcessBuilder(
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=0.2",
+                "-i", cover.toString(),
+                "-map", "0:a:0", "-map", "1:v:0",
+                "-c:a", "flac", "-c:v", "copy",
+                "-disposition:v:0", "attached_pic",
+                "-f", "flac", file.toString())
+                .start();
+        assumeTrue(audioProcess.waitFor(30, TimeUnit.SECONDS) && audioProcess.exitValue() == 0);
         assertTrue(Files.size(file) > 0);
     }
 

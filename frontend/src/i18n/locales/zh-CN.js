@@ -274,6 +274,7 @@ export default {
     adminVipPricing: 'VIP 价目 - Neko歌姬计划',
     adminReleases: '客户端更新 - Neko歌姬计划',
     adminSettings: '系统设置 - Neko歌姬计划',
+    adminPlugins: '插件管理 - Neko歌姬计划',
     adminLogs: '操作日志 - Neko歌姬计划',
     detail: '音乐详情 - Neko歌姬计划 | 免费音乐播放',
     togetherLaunch: '打开 NekoMusic - 一起听',

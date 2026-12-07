@@ -31,6 +31,9 @@ backend/src/main/resources/native/linux-x86_64/ffmpeg
 # 运行时声纹缓存与全曲库持久化索引
 Music/.fingerprints/
 backend/Music/.fingerprints/
+# 运行时插件（示例说明保留，JAR、状态与插件数据不提交）
+backend/plugins/*
+!backend/plugins/README.md
 # 本地参考图 / demo（勿提交）
 backend/*_720.jpg
 !.mvn/wrapper/maven-wrapper.jar

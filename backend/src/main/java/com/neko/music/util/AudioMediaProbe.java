@@ -269,11 +269,16 @@ public final class AudioMediaProbe {
     private static boolean containsVideoStream(String output) {
         for (String line : output.split("\\R")) {
             String lower = line.toLowerCase(Locale.ROOT);
-            if (lower.contains("stream #") && lower.contains(": video:") && !lower.contains("attached_pic")) {
+            if (lower.contains("stream #") && lower.contains(": video:") && !isAttachedPicture(lower)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** FFmpeg CLI 输出使用 {@code (attached pic)}，部分机器可读输出使用 {@code attached_pic}。 */
+    private static boolean isAttachedPicture(String streamLine) {
+        return streamLine.contains("attached pic") || streamLine.contains("attached_pic");
     }
 
     private static int durationSeconds(String output) {

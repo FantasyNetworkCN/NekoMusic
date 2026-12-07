@@ -28,6 +28,8 @@ backend/lib/
 config.yml
 Music/
 releases/
+plugins/*
+!plugins/README.md
 Music/.fingerprints/
 !.mvn/wrapper/maven-wrapper.jar
 

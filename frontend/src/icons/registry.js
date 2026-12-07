@@ -40,9 +40,9 @@ import {
   // 其他
   Home, Headphones, HeadphoneOff, Headset, Speaker, Cast, Wifi, WifiOff,
   Smartphone, MonitorSmartphone, HardDrive, Cloud, CloudUpload, CloudDownload,
-  Package,
+  Package, Puzzle,
   ScanLine, QrCode, Send, Inbox, MessageSquare, CirclePlay, CirclePause,
-  Baby, Cat, Bug, Code, Terminal, Database, Server,
+  Baby, Cat, Bug, Code, Terminal, Database, Server, Power, Zap,
   Trash, Ban, Crosshair, Move, ZoomIn, ZoomOut, RotateCcw, RotateCw,
 } from 'lucide'
 
@@ -225,6 +225,7 @@ export const icons = {
   'monitor-smartphone': MonitorSmartphone,
   'hard-drive': HardDrive,
   package: Package,
+  puzzle: Puzzle,
   cloud: Cloud,
   'cloud-upload': CloudUpload,
   'cloud-download': CloudDownload,
@@ -237,6 +238,8 @@ export const icons = {
   terminal: Terminal,
   database: Database,
   server: Server,
+  power: Power,
+  zap: Zap,
   bug: Bug,
   cat: Cat,
   baby: Baby,

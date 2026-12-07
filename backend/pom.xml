@@ -269,6 +269,18 @@
             <artifactId>bcpkix-jdk18on</artifactId>
             <version>1.87</version>
         </dependency>
+
+        <!-- 插件方法 Hook：直接改写方法字节码，插入可撤销的入口/返回/异常分派调用。 -->
+        <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm</artifactId>
+            <version>9.11.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm-commons</artifactId>
+            <version>9.11.1</version>
+        </dependency>
     </dependencies>
 
     <build>
@@ -297,7 +309,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
-                <version>3.7.0</version>
+                <version>3.8.0</version>
 
                 <executions>
                     <!-- 构建 Rust 经典声纹引擎；无外部 Cargo 依赖，制品随 JAR 打入。 -->
@@ -398,6 +410,12 @@
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.neko.music.Main</mainClass>
+                                    <manifestEntries>
+                                        <Premain-Class>com.neko.music.plugin.agent.NekoPluginAgent</Premain-Class>
+                                        <Agent-Class>com.neko.music.plugin.agent.NekoPluginAgent</Agent-Class>
+                                        <Can-Redefine-Classes>true</Can-Redefine-Classes>
+                                        <Can-Retransform-Classes>true</Can-Retransform-Classes>
+                                    </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
