@@ -37,6 +37,57 @@ my-plugin.jar
 
 `id` 只能使用小写字母、数字、点、下划线和连字符，最多 64 字符。
 
+## 构建依赖（推荐）
+
+插件 API 已独立发布为公开 Maven 仓库，无需依赖完整后端 JAR：
+
+```text
+https://fantasynetworkcn.github.io/NekoMusic-Plugin-SDK/
+```
+
+```text
+cn.nekocore.nekomusic:plugin-api:1.0.0
+```
+
+Maven：
+
+```xml
+<repositories>
+  <repository>
+    <id>nekomusic-plugin-sdk</id>
+    <url>https://fantasynetworkcn.github.io/NekoMusic-Plugin-SDK/</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>cn.nekocore.nekomusic</groupId>
+  <artifactId>plugin-api</artifactId>
+  <version>1.0.0</version>
+  <scope>provided</scope>
+</dependency>
+```
+
+Gradle：
+
+```kotlin
+repositories {
+    maven("https://fantasynetworkcn.github.io/NekoMusic-Plugin-SDK/")
+}
+
+dependencies {
+    compileOnly("cn.nekocore.nekomusic:plugin-api:1.0.0")
+}
+```
+
+SDK 仓库与示例插件：
+
+```text
+https://github.com/FantasyNetworkCN/NekoMusic-Plugin-SDK
+```
+
+如果插件直接调用 `com.neko.music.service.*`、`Main` 或其他后端内部类，编译时仍需要额外
+`provided` / `compileOnly` 对应的后端 JAR；运行时由 NekoMusic 宿主提供，不能打进插件。
+
 ## 生命周期
 
 ```java
