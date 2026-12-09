@@ -22,14 +22,21 @@ if [ ! -f "$JAR_PATH" ] || [ ! -r "$JAR_PATH" ]; then
     exit 1
 fi
 
-echo "启动 NekoMusic 后端 JAR：$JAR_PATH"
+# 声纹倒排索引由 Rust 持有，占用的是堆外内存（5 万首曲库约 5~6 GiB）。
+# 按容器内存百分比设置堆上限会让“堆上限 + 堆外索引”超过 cgroup 限额，
+# 结果是容器被内核直接杀掉，而不是 JVM 先做 GC。因此堆用固定值，其余留给索引。
+# 需要调整时设置 NEKO_JAVA_HEAP_MAX / NEKO_JAVA_HEAP_INITIAL（如 3g、768m）。
+JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-2g}"
+JAVA_HEAP_INITIAL="${NEKO_JAVA_HEAP_INITIAL:-512m}"
+
+echo "启动 NekoMusic 后端 JAR：$JAR_PATH（堆上限 $JAVA_HEAP_MAX）"
 exec java -server \
     -javaagent:"$JAR_PATH" \
     --enable-native-access=ALL-UNNAMED \
     -XX:+UseG1GC \
     -XX:MaxGCPauseMillis=25 \
-    -XX:InitialRAMPercentage=25.0 \
-    -XX:MaxRAMPercentage=75.0 \
+    -Xms"$JAVA_HEAP_INITIAL" \
+    -Xmx"$JAVA_HEAP_MAX" \
     -XX:+DisableExplicitGC \
     -Dfile.encoding=UTF-8 \
     -Dsun.jnu.encoding=UTF-8 \

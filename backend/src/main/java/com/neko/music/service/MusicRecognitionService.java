@@ -28,6 +28,8 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,6 +51,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntPredicate;
 
 /**
  * Builds and queries the self-hosted music library's acoustic fingerprint index.
@@ -1141,6 +1144,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                 Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new HashMap<>();
                 int tonalHashCount = readCount(input, MAX_TONAL_HASHES, "tonal hashes");
                 long totalTonalPostings = 0L;
+                long staleTonalPostings = 0L;
+                Set<Long> seenTonalHashes = new HashSet<>();
                 for (int i = 0; i < tonalHashCount; i++) {
                     long hash = input.readLong();
                     int postingCount = readCount(input, MAX_TONAL_POSTINGS_PER_HASH, "tonal postings");
@@ -1148,15 +1153,31 @@ public final class MusicRecognitionService implements AutoCloseable {
                         throw new IOException("invalid total tonal posting count");
                     }
                     long[] values = new long[postingCount];
+                    int kept = 0;
                     for (int j = 0; j < postingCount; j++) {
                         long posting = input.readLong();
-                        // 已删除曲目的和声 posting 允许残留，查询时由曲目快照过滤。
-                        values[j] = posting;
+                        int musicId = (int) (posting >>> 32);
+                        if (musicId <= 0) {
+                            throw new IOException("tonal posting references invalid music id: " + musicId);
+                        }
+                        if (indexedIds.contains(musicId)) {
+                            values[kept++] = posting;
+                        }
                     }
-                    if (tonalPostings.put(hash, values) != null) {
+                    staleTonalPostings += postingCount - kept;
+                    totalTonalPostings += postingCount;
+                    if (!seenTonalHashes.add(hash)) {
                         throw new IOException("duplicate tonal hash in persistent index");
                     }
-                    totalTonalPostings += postingCount;
+                    if (kept > 0) {
+                        tonalPostings.put(hash, kept == postingCount
+                                ? values
+                                : Arrays.copyOf(values, kept));
+                    }
+                }
+                if (staleTonalPostings > 0) {
+                    logger.warn("持久化和声索引含 {} 条已删除曲目的陈旧 posting，已在加载时丢弃",
+                            staleTonalPostings);
                 }
                 int tonalTrackCount = readCount(input, MAX_TRACKS, "tonal tracks");
                 for (int i = 0; i < tonalTrackCount; i++) {
@@ -1277,31 +1298,39 @@ public final class MusicRecognitionService implements AutoCloseable {
                     for (int musicId : indexedIds) {
                         output.writeInt(musicId);
                     }
+                    BitSet liveIds = new BitSet();
+                    indexedIds.forEach(liveIds::set);
+                    IntPredicate live = musicId -> musicId > 0 && liveIds.get(musicId);
 
                     Map<Long, long[]> postings = snapshot.index.postingsView();
                     if (postings instanceof RustFingerprintIndex nativeIndex) {
-                        nativeIndex.writeLayers(output);
+                        nativeIndex.writeLayers(output, live);
                     } else {
-                        output.writeInt(1);
-                        output.writeInt(postings.size());
+                        int hashes = 0;
                         for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
+                            if (Arrays.stream(entry.getValue())
+                                    .anyMatch(posting -> live.test((int) (posting >>> 32)))) {
+                                hashes++;
+                            }
+                        }
+                        output.writeInt(1);
+                        output.writeInt(hashes);
+                        for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
+                            long[] values = Arrays.stream(entry.getValue())
+                                    .filter(posting -> live.test((int) (posting >>> 32)))
+                                    .toArray();
+                            if (values.length == 0) {
+                                continue;
+                            }
                             output.writeLong(entry.getKey());
-                            output.writeInt(entry.getValue().length);
-                            for (long posting : entry.getValue()) {
+                            output.writeInt(values.length);
+                            for (long posting : values) {
                                 output.writeLong(posting);
                             }
                         }
                     }
 
-                    Map<Long, long[]> tonalPostings = snapshot.tonalIndex.postingsView();
-                    output.writeInt(tonalPostings.size());
-                    for (Map.Entry<Long, long[]> entry : tonalPostings.entrySet()) {
-                        output.writeLong(entry.getKey());
-                        output.writeInt(entry.getValue().length);
-                        for (long posting : entry.getValue()) {
-                            output.writeLong(posting);
-                        }
-                    }
+                    snapshot.tonalIndex.writeTo(output, live);
 
                     List<Integer> tonalIds = snapshot.tonalFingerprints.keySet().stream().sorted().toList();
                     output.writeInt(tonalIds.size());

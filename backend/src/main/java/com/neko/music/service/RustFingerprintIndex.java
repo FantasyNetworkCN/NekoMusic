@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -211,8 +212,12 @@ final class RustFingerprintIndex extends FingerprintPostings {
      * 按原生层写入持久化流。基础层和增量层分开保存，不在 Java 堆中合并 posting。
      */
     void writeLayers(DataOutputStream output) throws IOException {
+        writeLayers(output, null);
+    }
+
+    void writeLayers(DataOutputStream output, IntPredicate live) throws IOException {
         output.writeInt(layerCount());
-        writeLayer(output);
+        writeLayer(output, live);
     }
 
     private int layerCount() {
@@ -223,13 +228,16 @@ final class RustFingerprintIndex extends FingerprintPostings {
         return layers;
     }
 
-    private void writeLayer(DataOutputStream output) throws IOException {
+    private void writeLayer(DataOutputStream output, IntPredicate live) throws IOException {
         if (base != null) {
-            base.writeLayer(output);
+            base.writeLayer(output, live);
         }
         int ownEntries = 0;
         for (int slot = 0; slot < capacity; slot++) {
-            if (slots.get(JAVA_INT, slot * 16L + 12) != 0) {
+            int length = slots.get(JAVA_INT, slot * 16L + 12);
+            if (length != 0 && liveCount(
+                    Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8)),
+                    length, live) > 0) {
                 ownEntries++;
             }
         }
@@ -241,21 +249,64 @@ final class RustFingerprintIndex extends FingerprintPostings {
             }
             long hash = slots.get(JAVA_LONG, slot * 16L);
             long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
+            int kept = liveCount(offset, length, live);
+            if (kept == 0) {
+                continue;
+            }
             output.writeLong(hash);
-            output.writeInt(length);
+            output.writeInt(kept);
             for (int i = 0; i < length; i++) {
-                output.writeLong(values.get(JAVA_LONG, offset * 8L + i * 8L));
+                long posting = values.get(JAVA_LONG, offset * 8L + i * 8L);
+                if (live == null || live.test((int) (posting >>> 32))) {
+                    output.writeLong(posting);
+                }
             }
         }
     }
 
+    private int liveCount(long offset, int length, IntPredicate live) {
+        if (live == null) {
+            return length;
+        }
+        int kept = 0;
+        for (int i = 0; i < length; i++) {
+            if (live.test((int) (values.get(JAVA_LONG, offset * 8L + i * 8L) >>> 32))) {
+                kept++;
+            }
+        }
+        return kept;
+    }
+
     @Override
     long[] get(long hash) {
+        long[] own = ownPostings(hash);
+        long[] inherited = base == null ? null : base.get(hash);
+        if (own == null) {
+            return inherited;
+        }
+        if (inherited == null) {
+            return own;
+        }
+        long[] merged = new long[inherited.length + own.length];
+        System.arraycopy(inherited, 0, merged, 0, inherited.length);
+        System.arraycopy(own, 0, merged, inherited.length, own.length);
+        return merged;
+    }
+
+    private long[] ownPostings(long hash) {
+        if (!owns(hash)) {
+            return null;
+        }
         try (Arena request = Arena.ofConfined()) {
             MemorySegment length = request.allocate(JAVA_LONG);
             MemorySegment found = (MemorySegment) NATIVE.get.invokeExact(handle, hash, length);
             long count = length.get(JAVA_LONG, 0);
-            return found.address() == 0 ? null : found.reinterpret(count * 8).toArray(JAVA_LONG);
+            if (found.address() == 0) {
+                return null;
+            }
+            long[] value = found.reinterpret(count * 8).toArray(JAVA_LONG);
+            // 原生 get 在增量层命中时只返回本层；基础层由 Java 侧继续拼接。
+            return value;
         } catch (Throwable error) {
             throw failed(error);
         } finally {
@@ -313,15 +364,13 @@ final class RustFingerprintIndex extends FingerprintPostings {
                                 continue;
                             }
                             long hash = slots.get(JAVA_LONG, slot * 16L);
-                            long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
-                            next = new SimpleImmutableEntry<>(hash,
-                                    values.asSlice(offset * 8, length * 8L).toArray(JAVA_LONG));
+                            next = new SimpleImmutableEntry<>(hash, RustFingerprintIndex.this.get(hash));
                             return true;
                         }
                         while (previous.hasNext()) {
                             var entry = previous.next();
                             if (!owns(entry.getKey())) {
-                                next = entry;
+                                next = new SimpleImmutableEntry<>(entry.getKey(), get(entry.getKey()));
                                 return true;
                             }
                         }
