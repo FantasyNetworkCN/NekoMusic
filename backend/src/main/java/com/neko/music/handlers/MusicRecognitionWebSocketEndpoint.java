@@ -39,6 +39,8 @@ public final class MusicRecognitionWebSocketEndpoint {
     private boolean streamSlotAcquired;
     private int nextCheckSeconds;
     private int maxDurationSeconds;
+    /** 最近一次“精确 + 和声”完整匹配且未命中时的音频字节数；用于避免对同一段音频重复做昂贵的和声匹配。 */
+    private int lastFullAttemptBytes = -1;
 
     public static ServerEndpointConfig endpointConfig() {
         return ServerEndpointConfig.Builder.create(MusicRecognitionWebSocketEndpoint.class, PATH)
@@ -134,7 +136,9 @@ public final class MusicRecognitionWebSocketEndpoint {
             nextCheckSeconds = durationSeconds + 1;
             logger.info("识曲WS检查: session={} bytes={} duration={}s",
                     session.getId(), totalAudioBytes, durationSeconds);
-            tryRecognize(session, false);
+            // 录音还在增长时只做毫秒级的精确匹配。和声匹配要 2 秒以上，每秒重复一次会让音频帧
+            // 在连接上越积越多，结果比录音本身晚十几秒才返回。已到时长上限、不会再有新音频时才做完整匹配。
+            tryRecognize(session, false, durationSeconds >= maxDurationSeconds);
         }
     }
 
@@ -181,6 +185,7 @@ public final class MusicRecognitionWebSocketEndpoint {
         pcmSize = 0;
         totalAudioBytes = 0;
         nextCheckSeconds = Main.getConfigManager().getMusicRecognitionMinSampleDurationSeconds();
+        lastFullAttemptBytes = -1;
         ObjectNode ready = Main.getObjectMapper().createObjectNode();
         ready.put("type", "started");
         ready.put("sampleRate", INPUT_SAMPLE_RATE);
@@ -204,15 +209,32 @@ public final class MusicRecognitionWebSocketEndpoint {
                     CloseReason.CloseCodes.NORMAL_CLOSURE);
             return;
         }
-        tryRecognize(session, true);
+        if (lastFullAttemptBytes == pcmSize) {
+            // 同一段音频刚做过完整匹配且未命中，直接返回结果，不再重复计算。
+            sendNoMatch(session);
+        } else {
+            tryRecognize(session, true, true);
+        }
         pcm = new byte[0];
         close(session, CloseReason.CloseCodes.NORMAL_CLOSURE);
     }
 
-    private void tryRecognize(Session session, boolean finalAttempt) {
+    private void sendNoMatch(Session session) {
+        logger.info("识曲WS未命中: session={} bytes={} final=true",
+                session.getId(), pcmSize);
+        ObjectNode response = MusicRecognitionHandler.noMatchResponse();
+        response.put("type", "result");
+        send(session, response.toString());
+    }
+
+    private void tryRecognize(Session session, boolean finalAttempt, boolean includeTonalFallback) {
         try {
+            int attemptBytes = pcmSize;
             Optional<MusicRecognitionService.RecognitionResult> result =
-                    Main.getMusicRecognitionService().recognizePcm16k(pcm, pcmSize);
+                    Main.getMusicRecognitionService().recognizePcm16k(pcm, pcmSize, includeTonalFallback);
+            if (result.isEmpty() && includeTonalFallback) {
+                lastFullAttemptBytes = attemptBytes;
+            }
             if (result.isPresent()) {
                 logger.info("识曲WS命中: session={} id={} title={} confidence={} landmarks={} final={}",
                         session.getId(), result.get().track().id(), result.get().track().title(),
@@ -224,11 +246,7 @@ public final class MusicRecognitionWebSocketEndpoint {
                 pcm = new byte[0];
                 close(session, CloseReason.CloseCodes.NORMAL_CLOSURE);
             } else if (finalAttempt) {
-                logger.info("识曲WS未命中: session={} bytes={} final=true",
-                        session.getId(), pcmSize);
-                ObjectNode response = MusicRecognitionHandler.noMatchResponse();
-                response.put("type", "result");
-                send(session, response.toString());
+                sendNoMatch(session);
             }
         } catch (MusicRecognitionService.BusyException e) {
             logger.warn("识曲WS繁忙: session={} error={}", session.getId(), e.getMessage());

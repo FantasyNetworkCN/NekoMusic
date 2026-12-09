@@ -465,6 +465,76 @@ class MusicRecognitionIndexRefreshTest {
         }
     }
 
+    @Test
+    void liveAttemptsSkipTheTonalFallbackUntilAskedForIt() throws Exception {
+        TonalFingerprintEngine.TonalFingerprint reference = tonalReference();
+        FakeDecoder decoder = new FakeDecoder();
+        decoder.put("1.mp3", new AudioFingerprintEngine.Fingerprint(
+                landmarks(100_000), 9L * AudioFingerprintEngine.SAMPLE_RATE, reference));
+        MusicRecognitionService service = service(
+                new MutableCatalog(List.of(track(1)), false), decoder, Map.of(1, audioFile("1.mp3")));
+        try {
+            service.warmUp();
+            awaitIndexed(service, 1, 10);
+
+            // 翻唱 / 哼唱：频谱特征对不上，只有和声走向一致。
+            AudioFingerprintEngine.Fingerprint cover = new AudioFingerprintEngine.Fingerprint(
+                    landmarks(900_000), 8L * AudioFingerprintEngine.SAMPLE_RATE, tonalSlice(reference, 5, 10));
+            assertTrue(service.matchQuery(cover, false).isEmpty(),
+                    "录音进行中的尝试不做和声匹配");
+            assertEquals(1, service.matchQuery(cover, true).orElseThrow().track().id(),
+                    "录音结束时的完整匹配仍然由和声兜底命中");
+
+            // 精确匹配不受影响：录音进行中即可命中。
+            AudioFingerprintEngine.Fingerprint original = new AudioFingerprintEngine.Fingerprint(
+                    landmarks(100_000), 8L * AudioFingerprintEngine.SAMPLE_RATE);
+            assertEquals(1, service.matchQuery(original, false).orElseThrow().track().id());
+        } finally {
+            service.close();
+        }
+    }
+
+    private static TonalFingerprintEngine.TonalFingerprint tonalReference() {
+        int[] roots = {0, 5, 7, 3, 8, 0, 10, 5, 7, 0, 3, 8, 5, 7, 0, 3, 10, 5};
+        int[] qualities = {0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0};
+        int[] pitches = {0, 4, 7, 5, 9, 2, 7, 2, 11, 4, 7, 2, 5, 9, 0, 7, 2, 5};
+        int frames = roots.length;
+        byte[] chroma = new byte[frames * 12];
+        byte[] chords = new byte[frames];
+        byte[] pitchClasses = new byte[frames];
+        for (int i = 0; i < frames; i++) {
+            int root = roots[i];
+            int third = (root + ((qualities[i] & 1) == 0 ? 4 : 3)) % 12;
+            int fifth = (root + 7) % 12;
+            for (int pc = 0; pc < 12; pc++) {
+                int value = 18 + Math.floorMod(pc * 13 + i * 7, 48);
+                if (pc == root) {
+                    value = 248;
+                } else if (pc == third) {
+                    value = 205;
+                } else if (pc == fifth) {
+                    value = 178;
+                } else if (pc == pitches[i]) {
+                    value = 226;
+                }
+                chroma[i * 12 + pc] = (byte) value;
+            }
+            chords[i] = (byte) ((root << 1) | (qualities[i] & 1));
+            pitchClasses[i] = (byte) pitches[i];
+        }
+        return new TonalFingerprintEngine.TonalFingerprint(
+                chroma, chords, pitchClasses, frames, (long) frames * TonalFingerprintEngine.FRAME_SAMPLES);
+    }
+
+    private static TonalFingerprintEngine.TonalFingerprint tonalSlice(
+            TonalFingerprintEngine.TonalFingerprint source, int startFrame, int frames) {
+        return new TonalFingerprintEngine.TonalFingerprint(
+                Arrays.copyOfRange(source.chroma(), startFrame * 12, (startFrame + frames) * 12),
+                Arrays.copyOfRange(source.chords(), startFrame, startFrame + frames),
+                Arrays.copyOfRange(source.pitches(), startFrame, startFrame + frames),
+                frames, (long) frames * TonalFingerprintEngine.FRAME_SAMPLES);
+    }
+
     private static List<AudioFingerprintEngine.Landmark> landmarks(long baseHash) {
         List<AudioFingerprintEngine.Landmark> landmarks = new ArrayList<>();
         for (int i = 0; i < 6; i++) {

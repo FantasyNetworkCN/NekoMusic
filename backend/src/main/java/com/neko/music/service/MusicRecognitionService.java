@@ -216,6 +216,17 @@ public final class MusicRecognitionService implements AutoCloseable {
     public Optional<RecognitionResult> recognizePcm16k(byte[] pcm, int length)
             throws IOException, InvalidAudioException, AudioTooLongException,
             BusyException, IndexUnavailableException {
+        return recognizePcm16k(pcm, length, true);
+    }
+
+    /**
+     * @param includeTonalFallback 精确索引未命中时是否继续做和声匹配。流式识曲在录音仍在增长时传
+     *        {@code false}：精确匹配只要几毫秒，而和声匹配在全曲库上要 2 秒以上，每秒重复一次会让
+     *        连接上的消息越积越多、并长时间占住识别并发槽。录音结束或达到时长上限时再传 {@code true}。
+     */
+    public Optional<RecognitionResult> recognizePcm16k(byte[] pcm, int length, boolean includeTonalFallback)
+            throws IOException, InvalidAudioException, AudioTooLongException,
+            BusyException, IndexUnavailableException {
         if (pcm == null || length <= 0 || length > pcm.length || (length & 1) != 0) {
             throw new InvalidAudioException("PCM 数据为空或长度无效");
         }
@@ -246,15 +257,15 @@ public final class MusicRecognitionService implements AutoCloseable {
             logger.info("识曲查询: source=websocket bytes={} duration={}s landmarks={} tonalFrames={} indexedMusic={}",
                     length, query.durationSeconds(), query.landmarks().size(),
                     query.tonal().frameCount(), snapshot.index.musicCount());
-            Optional<RecognitionResult> result = matchFingerprint(snapshot, query);
+            Optional<RecognitionResult> result = matchFingerprint(snapshot, query, includeTonalFallback);
             if (result.isPresent()) {
                 RecognitionResult match = result.get();
                 logger.info("识曲结果: source=websocket matched=true id={} title={} confidence={} landmarks={} elapsedMs={}",
                         match.track().id(), match.track().title(), match.confidence(),
                         match.matchedLandmarks(), System.currentTimeMillis() - started);
             } else {
-                logger.info("识曲结果: source=websocket matched=false elapsedMs={}",
-                        System.currentTimeMillis() - started);
+                logger.info("识曲结果: source=websocket matched=false tonalFallback={} elapsedMs={}",
+                        includeTonalFallback, System.currentTimeMillis() - started);
             }
             return result;
         } catch (IndexUnavailableException | InvalidAudioException | AudioTooLongException error) {
@@ -268,6 +279,54 @@ public final class MusicRecognitionService implements AutoCloseable {
 
     private Optional<RecognitionResult> matchFingerprint(
             IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query) throws InvalidAudioException {
+        return matchFingerprint(snapshot, query, true);
+    }
+
+    /** 对已提取的声纹做匹配；包内可见，供测试直接驱动匹配阶段。 */
+    Optional<RecognitionResult> matchQuery(
+            AudioFingerprintEngine.Fingerprint query, boolean includeTonalFallback)
+            throws InvalidAudioException, IndexUnavailableException {
+        return matchFingerprint(getUsableIndex(), query, includeTonalFallback);
+    }
+
+    /**
+     * 精确匹配未命中时，放宽门槛再查一次，把“差多少”写进日志。
+     *
+     * <p>未命中的请求原先只留下 {@code exactAligned=0}，看不出是完全没有候选、候选是别的歌，
+     * 还是正确的歌只差一点没过门槛。精确索引查表很快，页也刚被读过，多查一次的代价可以忽略。
+     * 只用于诊断，结果不参与判定。</p>
+     */
+    private void logNearestRejectedCandidate(IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query) {
+        try {
+            // 与原生匹配器一致：不足 6 秒的样本使用宽松门槛。
+            boolean shortSample = query.durationSeconds() < 6d;
+            int requiredLandmarks = shortSample ? 3
+                    : Math.max(3, config.getMusicRecognitionMinimumMatchingLandmarks());
+            double requiredConfidence = shortSample
+                    ? Math.min(config.getMusicRecognitionMinimumConfidence(), 0.03d)
+                    : config.getMusicRecognitionMinimumConfidence();
+            Optional<AudioFingerprintEngine.Match> nearest = snapshot.index.findBest(query, 3, 0d);
+            if (nearest.isEmpty()) {
+                logger.info("识曲候选: 放宽门槛后仍无候选（没有曲目能对齐 3 个以上特征点，或前两名过于接近）"
+                                + " landmarks={} 门槛: aligned>={} confidence>={}",
+                        query.landmarks().size(), requiredLandmarks, requiredConfidence);
+                return;
+            }
+            AudioFingerprintEngine.Match match = nearest.get();
+            Track track = snapshot.tracks.get(match.musicId());
+            logger.info("识曲候选: 最接近但未达门槛 id={} title={} aligned={} confidence={} runnerUp={} offsetSeconds={}"
+                            + " 门槛: aligned>={} confidence>={}",
+                    match.musicId(), track == null ? "(已不在曲库)" : track.title(),
+                    match.alignedLandmarks(), match.confidence(), match.runnerUpLandmarks(),
+                    Math.max(0d, match.offsetSeconds()), requiredLandmarks, requiredConfidence);
+        } catch (RuntimeException e) {
+            logger.debug("识曲候选诊断失败: {}", safeMessage(e));
+        }
+    }
+
+    private Optional<RecognitionResult> matchFingerprint(
+            IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query, boolean includeTonalFallback)
+            throws InvalidAudioException {
         if (query.durationSeconds() < config.getMusicRecognitionMinSampleDurationSeconds()) {
             throw new InvalidAudioException("录音过短，请至少录制 "
                     + config.getMusicRecognitionMinSampleDurationSeconds() + " 秒");
@@ -297,6 +356,12 @@ public final class MusicRecognitionService implements AutoCloseable {
             }
             // 低内存增量索引保留旧 posting，但会从曲目快照移除已删除歌曲；
             // 陈旧命中不应阻断后续和声匹配。
+        } else {
+            logNearestRejectedCandidate(snapshot, query);
+        }
+        if (!includeTonalFallback) {
+            logger.info("识曲和声阶段: 已跳过（录音仍在进行，结束时再做和声匹配）");
+            return Optional.empty();
         }
 
         Optional<TonalFingerprintEngine.Match> tonal = snapshot.tonalIndex.findBest(
