@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -293,7 +294,7 @@ public final class MusicRecognitionService implements AutoCloseable {
      * 取当前精确索引中最接近的候选。高门槛只负责优先选择更可信的结果；
      * 未达门槛时仍返回最接近项，并通过 confidence / matchedLandmarks 告知可信度。
      */
-    private Optional<AudioFingerprintEngine.Match> findNearestCandidate(
+    private Optional<ExactCandidate> findNearestCandidate(
             IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query) {
         try {
             // 与原生匹配器一致：不足 6 秒的样本使用宽松门槛。
@@ -303,26 +304,90 @@ public final class MusicRecognitionService implements AutoCloseable {
             double requiredConfidence = shortSample
                     ? Math.min(config.getMusicRecognitionMinimumConfidence(), 0.03d)
                     : config.getMusicRecognitionMinimumConfidence();
-            // minimum=1、confidence=0 进入原生库的“无门槛”模式：
-            // 不再因为少于 3 个点、时间跨度不足或前两名过于接近而丢弃候选。
-            Optional<AudioFingerprintEngine.Match> nearest = snapshot.index.findBest(query, 1, 0d);
-            if (nearest.isEmpty()) {
+            Map<Integer, CandidateAccumulator> candidates = new HashMap<>();
+            int probes = 1;
+            snapshot.index.findBest(query, 1, 0d)
+                    .ifPresent(match -> addCandidate(candidates, match, 0));
+
+            // 整段录音会把噪声、环境声和无人声片段全部计入置信度分母。短窗口通常能保留更纯的
+            // 局部特征；多个窗口按歌曲投票，比单个窗口偶然命中稳定。只复用已提取的 landmark，
+            // 不重复运行 Gabor 变换。
+            int totalFrames = (int) Math.ceil(
+                    query.sampleCount() / (double) AudioFingerprintEngine.HOP_SIZE);
+            for (int windowSeconds : new int[]{5, 6}) {
+                int windowFrames = windowSeconds * AudioFingerprintEngine.SAMPLE_RATE
+                        / AudioFingerprintEngine.HOP_SIZE;
+                int stepFrames = Math.max(1, windowFrames / 2);
+                for (int start = 0; start + windowFrames <= totalFrames; start += stepFrames) {
+                    int end = start + windowFrames;
+                    List<AudioFingerprintEngine.Landmark> windowLandmarks = new ArrayList<>();
+                    for (AudioFingerprintEngine.Landmark landmark : query.landmarks()) {
+                        int frame = landmark.timeFrame();
+                        if (frame >= start && frame < end) {
+                            windowLandmarks.add(new AudioFingerprintEngine.Landmark(
+                                    landmark.hash(), frame - start, landmark.frequencyBin()));
+                        }
+                    }
+                    if (windowLandmarks.isEmpty()) {
+                        continue;
+                    }
+                    probes++;
+                    AudioFingerprintEngine.Fingerprint window = new AudioFingerprintEngine.Fingerprint(
+                            windowLandmarks,
+                            (long) windowFrames * AudioFingerprintEngine.HOP_SIZE);
+                    int windowStart = start;
+                    snapshot.index.findBest(window, 1, 0d)
+                            .ifPresent(match -> addCandidate(candidates, match, windowStart));
+                }
+            }
+            if (candidates.isEmpty()) {
                 logger.info("识曲候选: 无任何可对齐候选"
-                                + " landmarks={} 门槛: aligned>={} confidence>={}",
-                        query.landmarks().size(), requiredLandmarks, requiredConfidence);
+                                + " landmarks={} windows={} 门槛: aligned>={} confidence>={}",
+                        query.landmarks().size(), probes, requiredLandmarks, requiredConfidence);
                 return Optional.empty();
             }
-            AudioFingerprintEngine.Match match = nearest.get();
+            CandidateAccumulator selected = candidates.values().stream()
+                    .sorted(Comparator
+                            .comparingInt(CandidateAccumulator::support).reversed()
+                            .thenComparing(Comparator.comparingDouble(
+                                    CandidateAccumulator::confidence).reversed())
+                            .thenComparing(Comparator.comparingInt(
+                                    CandidateAccumulator::aligned).reversed())
+                            .thenComparingInt(CandidateAccumulator::musicId))
+                    .findFirst()
+                    .orElseThrow();
+            AudioFingerprintEngine.Match match = selected.best;
             Track track = snapshot.tracks.get(match.musicId());
             logger.info("识曲候选: 最接近 id={} title={} aligned={} confidence={} runnerUp={} offsetSeconds={}"
-                            + " 门槛: aligned>={} confidence>={}",
+                            + " support={}/{} windows={} 门槛: aligned>={} confidence>={}",
                     match.musicId(), track == null ? "(已不在曲库)" : track.title(),
                     match.alignedLandmarks(), match.confidence(), match.runnerUpLandmarks(),
-                    Math.max(0d, match.offsetSeconds()), requiredLandmarks, requiredConfidence);
-            return nearest;
+                    selected.offsetSeconds, selected.support, probes, probes,
+                    requiredLandmarks, requiredConfidence);
+            return Optional.of(new ExactCandidate(
+                    match, selected.offsetSeconds, selected.support, probes));
         } catch (RuntimeException e) {
             logger.warn("识曲候选兜底查询失败: {}", safeMessage(e));
             return Optional.empty();
+        }
+    }
+
+    private static void addCandidate(
+            Map<Integer, CandidateAccumulator> candidates,
+            AudioFingerprintEngine.Match match,
+            int startFrame) {
+        double offsetSeconds = Math.max(0d, match.offsetSeconds()
+                - startFrame * AudioFingerprintEngine.HOP_SIZE
+                / (double) AudioFingerprintEngine.SAMPLE_RATE);
+        CandidateAccumulator accumulator = candidates.computeIfAbsent(
+                match.musicId(), ignored -> new CandidateAccumulator(
+                        match, offsetSeconds));
+        accumulator.support++;
+        if (match.confidence() > accumulator.best.confidence()
+                || (match.confidence() == accumulator.best.confidence()
+                && match.alignedLandmarks() > accumulator.best.alignedLandmarks())) {
+            accumulator.best = match;
+            accumulator.offsetSeconds = offsetSeconds;
         }
     }
 
@@ -359,18 +424,20 @@ public final class MusicRecognitionService implements AutoCloseable {
             // 低内存增量索引保留旧 posting，但会从曲目快照移除已删除歌曲；
             // 陈旧命中不应阻断后续和声匹配。
         }
-        Optional<AudioFingerprintEngine.Match> nearest = findNearestCandidate(snapshot, query);
+        Optional<ExactCandidate> nearest = findNearestCandidate(snapshot, query);
         if (nearest.isPresent()) {
-            AudioFingerprintEngine.Match value = nearest.get();
+            ExactCandidate candidate = nearest.get();
+            AudioFingerprintEngine.Match value = candidate.match();
             Track track = snapshot.tracks.get(value.musicId());
             if (track != null) {
-                logger.info("识曲兜底: 精确索引未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
-                        value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
+                logger.info("识曲兜底: 精确索引未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={} support={}/{}",
+                        value.musicId(), track.title(), value.alignedLandmarks(), value.confidence(),
+                        candidate.support(), candidate.probes());
                 return Optional.of(new RecognitionResult(
                         track,
                         value.confidence(),
                         value.alignedLandmarks(),
-                        Math.max(0d, value.offsetSeconds()),
+                        candidate.offsetSeconds(),
                         query.durationSeconds()));
             }
         }
@@ -1132,6 +1199,42 @@ public final class MusicRecognitionService implements AutoCloseable {
         Map<Integer, AudioAsset> assets = new HashMap<>(catalogEntries.size());
         catalogEntries.forEach(entry -> assets.put(entry.track.id(), entry.audio));
         return assets;
+    }
+
+    private record ExactCandidate(
+            AudioFingerprintEngine.Match match,
+            double offsetSeconds,
+            int support,
+            int probes) {
+    }
+
+    private static final class CandidateAccumulator {
+        private final int musicId;
+        private AudioFingerprintEngine.Match best;
+        private double offsetSeconds;
+        private int support;
+
+        private CandidateAccumulator(AudioFingerprintEngine.Match best, double offsetSeconds) {
+            this.musicId = best.musicId();
+            this.best = best;
+            this.offsetSeconds = offsetSeconds;
+        }
+
+        private int musicId() {
+            return musicId;
+        }
+
+        private int support() {
+            return support;
+        }
+
+        private int aligned() {
+            return best.alignedLandmarks();
+        }
+
+        private double confidence() {
+            return best.confidence();
+        }
     }
 
     private record FingerprintBuildResult(

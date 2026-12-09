@@ -65,8 +65,44 @@ public final class AudioFingerprintEngine {
         if (samples == null || samples.length == 0) {
             return new Fingerprint(List.of(), 0);
         }
-        List<Landmark> landmarks = new PanakoSpectrumExtractor().extract(samples, queryMode);
-        return new Fingerprint(landmarks, samples.length, tonalEngine.extract(samples));
+        short[] normalized = queryMode ? normalizeQueryLevel(samples) : samples;
+        List<Landmark> landmarks = new PanakoSpectrumExtractor().extract(normalized, queryMode);
+        return new Fingerprint(landmarks, samples.length, tonalEngine.extract(normalized));
+    }
+
+    /**
+     * 手机外放录音经常只有 -35～-25 dBFS；统一抬到约 -18 dBFS 再提取特征，
+     * 避免不同设备音量导致特征密度漂移。增益受峰值余量和 24 dB 上限约束，不削波。
+     */
+    static short[] normalizeQueryLevel(short[] samples) {
+        if (samples == null || samples.length == 0) {
+            return samples;
+        }
+        double sumSquares = 0d;
+        int peak = 0;
+        for (short sample : samples) {
+            int value = sample;
+            sumSquares += (double) value * value;
+            peak = Math.max(peak, Math.abs(value));
+        }
+        double rms = Math.sqrt(sumSquares / samples.length);
+        if (peak == 0 || rms < 8d) {
+            return samples;
+        }
+        double targetRms = 32768d * Math.pow(10d, -18d / 20d);
+        double peakCeiling = 32768d * 0.89d;
+        double gain = Math.min(
+                Math.min(targetRms / rms, peakCeiling / peak),
+                Math.pow(10d, 24d / 20d));
+        if (gain <= 1.005d) {
+            return samples;
+        }
+        short[] normalized = new short[samples.length];
+        for (int i = 0; i < samples.length; i++) {
+            int value = (int) Math.round(samples[i] * gain);
+            normalized[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, value));
+        }
+        return normalized;
     }
 
     static short[] readPcm(InputStream input, long maxSamples) throws IOException {

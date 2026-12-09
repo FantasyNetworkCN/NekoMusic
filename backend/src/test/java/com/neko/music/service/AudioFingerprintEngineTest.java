@@ -152,6 +152,25 @@ class AudioFingerprintEngineTest {
     }
 
     @Test
+    void normalizesQuietQueriesWithoutClipping() {
+        short[] quiet = waveform(8, 3);
+        for (int i = 0; i < quiet.length; i++) {
+            quiet[i] = (short) (quiet[i] / 20);
+        }
+
+        short[] normalized = AudioFingerprintEngine.normalizeQueryLevel(quiet);
+
+        double before = rms(quiet);
+        double after = rms(normalized);
+        int peak = 0;
+        for (short sample : normalized) {
+            peak = Math.max(peak, Math.abs(sample));
+        }
+        assertTrue(after > before * 8d);
+        assertTrue(peak <= Math.round(32768d * 0.89d));
+    }
+
+    @Test
     void indexDeduplicatesLandmarksPerTrack() {
         AudioFingerprintEngine engine = new AudioFingerprintEngine();
         AudioFingerprintEngine.Fingerprint fp = engine.fingerprint(waveform(8, 0));
@@ -241,6 +260,14 @@ class AudioFingerprintEngineTest {
             result[i] = (short) random.nextInt(16_384);
         }
         return result;
+    }
+
+    private static double rms(short[] samples) {
+        double sum = 0d;
+        for (short sample : samples) {
+            sum += (double) sample * sample;
+        }
+        return Math.sqrt(sum / samples.length);
     }
 
     private static short[] richWaveform(int seconds, int seed) {
