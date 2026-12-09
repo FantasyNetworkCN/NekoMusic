@@ -1056,7 +1056,9 @@ public final class MusicRecognitionService implements AutoCloseable {
     /** Persistent, directly loadable inverted index plus a catalog/audio validity manifest. */
     static final class FullIndexDiskCache {
         private static final int MAGIC = 0x4e464931; // NFI1
-        private static final int FORMAT_VERSION = 3;
+        private static final int FORMAT_VERSION = 4;
+        private static final int LEGACY_FORMAT_VERSION = 3;
+        private static final int MAX_EXACT_LAYERS = 16;
         private static final int MAX_TRACKS = 1_000_000;
         // Panako 的 34-bit 哈希在数万首曲库中会产生大量唯一键；
         // 旧的 1000 万上限会让新索引每次重启都被拒绝并触发全量重建。
@@ -1100,7 +1102,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                 }
                 int formatVersion = input.readInt();
                 int algorithmVersion = input.readInt();
-                if (formatVersion != FORMAT_VERSION
+                if (formatVersion != FORMAT_VERSION && formatVersion != LEGACY_FORMAT_VERSION
                         || algorithmVersion != AudioFingerprintEngine.ALGORITHM_VERSION) {
                     return Optional.empty();
                 }
@@ -1125,9 +1127,16 @@ public final class MusicRecognitionService implements AutoCloseable {
                     indexedTracks.put(musicId, track);
                 }
 
-                int hashCount = readCount(input, MAX_HASHES, "unique hashes");
-                long total = scanPostingCount(channel, counted.position, hashCount);
-                Map<Long, long[]> postings = RustFingerprintIndex.read(input, hashCount, total, indexedIds);
+                RustFingerprintIndex exactIndex = null;
+                int exactLayers = formatVersion == LEGACY_FORMAT_VERSION
+                        ? 1
+                        : readCount(input, MAX_EXACT_LAYERS, "exact layers");
+                for (int layer = 0; layer < exactLayers; layer++) {
+                    int hashCount = readCount(input, MAX_HASHES, "unique hashes");
+                    long total = scanPostingCount(channel, counted.position, hashCount);
+                    exactIndex = RustFingerprintIndex.read(
+                            input, hashCount, total, indexedIds, exactIndex);
+                }
                 Map<Long, long[]> tonalPostings = new HashMap<>();
                 Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new HashMap<>();
                 int tonalHashCount = readCount(input, MAX_TONAL_HASHES, "tonal hashes");
@@ -1141,10 +1150,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                     long[] values = new long[postingCount];
                     for (int j = 0; j < postingCount; j++) {
                         long posting = input.readLong();
-                        int musicId = (int) (posting >>> 32);
-                        if (!indexedIds.contains(musicId)) {
-                            throw new IOException("tonal posting references unknown music id: " + musicId);
-                        }
+                        // 已删除曲目的和声 posting 允许残留，查询时由曲目快照过滤。
                         values[j] = posting;
                     }
                     if (tonalPostings.put(hash, values) != null) {
@@ -1172,7 +1178,9 @@ public final class MusicRecognitionService implements AutoCloseable {
                 if (input.read() != -1) {
                     throw new IOException("persistent index contains trailing data");
                 }
-                AudioFingerprintEngine.Index index = AudioFingerprintEngine.Index.restore(postings, indexedCount);
+                AudioFingerprintEngine.Index index = exactIndex == null
+                        ? AudioFingerprintEngine.Index.restore(Map.of(), indexedCount)
+                        : AudioFingerprintEngine.Index.restore(exactIndex, indexedCount);
                 TonalFingerprintEngine.Index tonalIndex =
                         TonalFingerprintEngine.Index.restore(tonalPostings, indexedCount);
                 return Optional.of(new IndexSnapshot(
@@ -1272,8 +1280,9 @@ public final class MusicRecognitionService implements AutoCloseable {
 
                     Map<Long, long[]> postings = snapshot.index.postingsView();
                     if (postings instanceof RustFingerprintIndex nativeIndex) {
-                        nativeIndex.writeTo(output);
+                        nativeIndex.writeLayers(output);
                     } else {
+                        output.writeInt(1);
                         output.writeInt(postings.size());
                         for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
                             output.writeLong(entry.getKey());

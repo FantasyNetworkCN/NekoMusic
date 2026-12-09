@@ -178,6 +178,11 @@ public final class AudioFingerprintEngine {
             this.musicCount = musicCount;
         }
 
+        private Index(RustFingerprintIndex postings, int musicCount) {
+            this.postings = postings;
+            this.musicCount = musicCount;
+        }
+
         public static Index build(Map<Integer, Fingerprint> fingerprints) {
             if (fingerprints == null || fingerprints.isEmpty()) {
                 return new Index(Map.of(), 0);
@@ -261,7 +266,7 @@ public final class AudioFingerprintEngine {
                         }
                     }
                     LongList values = mutable.computeIfAbsent(
-                            hash, ignored -> new LongList(basePostings.get(hash)));
+                            hash, ignored -> new LongList());
                     if (values.size() >= MAX_INDEX_POSTINGS_PER_HASH) {
                         return false;
                     }
@@ -311,6 +316,13 @@ public final class AudioFingerprintEngine {
             return new Index(persistedPostings, musicCount);
         }
 
+        static Index restore(RustFingerprintIndex persistedPostings, int musicCount) {
+            if (musicCount < 0) {
+                throw new IllegalArgumentException("musicCount cannot be negative");
+            }
+            return new Index(persistedPostings, musicCount);
+        }
+
         /** Package-private read-only view used only by the atomic persistence writer. */
         Map<Long, long[]> postingsView() {
             return postings;
@@ -345,6 +357,10 @@ public final class AudioFingerprintEngine {
     private static final class LongList {
         private long[] values = new long[16];
         private int size;
+
+        private LongList() {
+            values = new long[16];
+        }
 
         private LongList(long[] initial) {
             if (initial != null && initial.length > 0) {

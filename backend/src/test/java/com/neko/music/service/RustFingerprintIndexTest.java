@@ -117,7 +117,7 @@ class RustFingerprintIndexTest {
 
     @Test
     void rejectsMalformedStreamBeforePublishingNativeIndex() throws Exception {
-        for (boolean duplicate : new boolean[]{false, true}) {
+        for (boolean duplicate : new boolean[]{true}) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (DataOutputStream output = new DataOutputStream(bytes)) {
                 output.writeLong(9);
@@ -134,6 +134,20 @@ class RustFingerprintIndexTest {
         assertThrows(IOException.class, () -> RustFingerprintIndex.read(
                 new DataInputStream(new ByteArrayInputStream(new byte[0])),
                 1, 1, java.util.Set.of(1)));
+    }
+
+    @Test
+    void keepsDeletedTrackPostingsLoadableForSnapshotFiltering() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream output = new DataOutputStream(bytes)) {
+            output.writeLong(9);
+            output.writeInt(1);
+            output.writeLong(posting(999, 100));
+        }
+        RustFingerprintIndex index = RustFingerprintIndex.read(
+                new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())),
+                1, 1, java.util.Set.of(1));
+        assertArrayEquals(new long[]{posting(999, 100)}, index.get(9));
     }
 
     @Test

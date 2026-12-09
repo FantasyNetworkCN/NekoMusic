@@ -15,9 +15,7 @@ import java.lang.ref.Reference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractSet;
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -60,8 +58,14 @@ final class RustFingerprintIndex extends FingerprintPostings {
     /** 从持久化流直接写入原生区域，不在堆里重建全量 Map 与 posting 数组。 */
     static RustFingerprintIndex read(DataInputStream input, int hashes, long postings, Set<Integer> musicIds)
             throws IOException {
+        return read(input, hashes, postings, musicIds, null);
+    }
+
+    /** 读取增量层，基础层保持共享，不复制旧 posting。 */
+    static RustFingerprintIndex read(DataInputStream input, int hashes, long postings,
+            Set<Integer> musicIds, RustFingerprintIndex base) throws IOException {
         try {
-            return new RustFingerprintIndex(hashes, postings, null, (slots, values, capacity) -> {
+            return new RustFingerprintIndex(hashes, postings, base, (slots, values, capacity) -> {
                 long offset = 0;
                 for (int i = 0; i < hashes; i++) {
                     long hash = input.readLong();
@@ -72,9 +76,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
                     insert(slots, capacity, hash, offset, length);
                     for (int j = 0; j < length; j++) {
                         long posting = input.readLong();
-                        if (!musicIds.contains((int) (posting >>> 32))) {
-                            throw new IOException("posting references unknown music id");
-                        }
+                        // 增量层允许保留已删除曲目的旧 posting；查询会按曲目快照过滤。
                         values.set(JAVA_LONG, (offset + j) * 8, posting);
                     }
                     offset += length;
@@ -206,38 +208,38 @@ final class RustFingerprintIndex extends FingerprintPostings {
     }
 
     /**
-     * 直接将完整索引写入持久化流，不把 posting 复制成 Java 数组。
-     * 写入顺序与 {@link #entrySet()} 一致：先写基础层，再用覆盖层排除被覆盖的 key。
+     * 按原生层写入持久化流。基础层和增量层分开保存，不在 Java 堆中合并 posting。
      */
-    void writeTo(DataOutputStream output) throws IOException {
-        output.writeInt(size);
-        writeEntries(output, List.of());
+    void writeLayers(DataOutputStream output) throws IOException {
+        output.writeInt(layerCount());
+        writeLayer(output);
     }
 
-    private void writeEntries(DataOutputStream output, List<RustFingerprintIndex> owners)
-            throws IOException {
-        if (base != null) {
-            List<RustFingerprintIndex> inherited = new ArrayList<>(owners.size() + 1);
-            inherited.addAll(owners);
-            inherited.add(this);
-            base.writeEntries(output, inherited);
+    private int layerCount() {
+        int layers = 1;
+        for (RustFingerprintIndex current = base; current != null; current = current.base) {
+            layers++;
         }
+        return layers;
+    }
+
+    private void writeLayer(DataOutputStream output) throws IOException {
+        if (base != null) {
+            base.writeLayer(output);
+        }
+        int ownEntries = 0;
+        for (int slot = 0; slot < capacity; slot++) {
+            if (slots.get(JAVA_INT, slot * 16L + 12) != 0) {
+                ownEntries++;
+            }
+        }
+        output.writeInt(ownEntries);
         for (int slot = 0; slot < capacity; slot++) {
             int length = slots.get(JAVA_INT, slot * 16L + 12);
             if (length == 0) {
                 continue;
             }
             long hash = slots.get(JAVA_LONG, slot * 16L);
-            boolean overridden = false;
-            for (RustFingerprintIndex owner : owners) {
-                if (owner.owns(hash)) {
-                    overridden = true;
-                    break;
-                }
-            }
-            if (overridden) {
-                continue;
-            }
             long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
             output.writeLong(hash);
             output.writeInt(length);

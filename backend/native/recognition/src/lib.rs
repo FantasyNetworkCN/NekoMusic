@@ -105,6 +105,15 @@ impl Index {
             .or_else(|| self.base.as_ref().and_then(|base| base.get(hash)))
     }
 
+    fn visit_postings<F: FnMut(&[u64])>(&self, hash: u64, visit: &mut F) {
+        if let Some(base) = &self.base {
+            base.visit_postings(hash, visit);
+        }
+        if let Some(own) = self.own(hash) {
+            visit(own);
+        }
+    }
+
     #[cfg(test)]
     fn insert(&mut self, hash: u64, offset: usize, length: usize) -> bool {
         if length == 0
@@ -121,9 +130,7 @@ impl Index {
             if self.slots[at].length == 0 {
                 let previous = self.base.as_ref().and_then(|base| base.get(hash));
                 self.total_postings += length as u64;
-                if let Some(previous) = previous {
-                    self.total_postings -= previous.len() as u64;
-                } else {
+                if previous.is_none() {
                     self.entries += 1;
                 }
                 self.slots[at] = Slot {
@@ -274,23 +281,22 @@ fn find(
         let end = (hash as i64).wrapping_add(2);
         if start <= end {
             for candidate in start..=end {
-                let Some(postings) = index.get(candidate as u64) else {
-                    continue;
-                };
-                if postings.is_empty() || postings.len() > maximum {
-                    continue;
-                }
-                any = true;
-                for &posting in postings {
-                    by_music
-                        .entry((posting >> 32) as i32)
-                        .or_default()
-                        .push(((time as u64) << 32) | (posting & 0xffff_ffff));
-                    comparisons += 1;
-                    if comparisons >= MAX_COMPARISONS {
-                        break;
+                index.visit_postings(candidate as u64, &mut |postings| {
+                    if postings.is_empty() || postings.len() > maximum {
+                        return;
                     }
-                }
+                    any = true;
+                    for &posting in postings {
+                        by_music
+                            .entry((posting >> 32) as i32)
+                            .or_default()
+                            .push(((time as u64) << 32) | (posting & 0xffff_ffff));
+                        comparisons += 1;
+                        if comparisons >= MAX_COMPARISONS {
+                            break;
+                        }
+                    }
+                });
                 if comparisons >= MAX_COMPARISONS {
                     break;
                 }
@@ -490,9 +496,7 @@ pub unsafe extern "C" fn neko_index_seal(index: *const Index, expected: u64) -> 
                 return -1;
             }
             own_entries += 1;
-            if let Some(previous) = index.base.as_ref().and_then(|base| base.get(slot.hash)) {
-                total -= previous.len() as u64;
-            } else {
+            if index.base.as_ref().and_then(|base| base.get(slot.hash)).is_none() {
                 entries += 1;
             }
             total += slot.length as u64;
@@ -568,7 +572,7 @@ mod tests {
         assert!(next.insert(0, 0, 2));
         assert!(next.insert(2 << 56, 2, 1));
         assert_eq!(next.entries, 4);
-        assert_eq!(next.total_postings, 5);
+        assert_eq!(next.total_postings, 6);
         assert_eq!(next.get(0), Some(&[44, 55][..]));
         assert_eq!(next.get(u64::MAX), Some(&[22][..]));
         assert_eq!(base.get(0), Some(&[11][..]));
