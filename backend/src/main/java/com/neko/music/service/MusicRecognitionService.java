@@ -617,11 +617,10 @@ public final class MusicRecognitionService implements AutoCloseable {
                 AudioFingerprintEngine.Index.builder(base.index);
         TonalFingerprintEngine.Index.Builder tonalBuilder =
                 TonalFingerprintEngine.Index.builder(base.tonalIndex);
+        // 基础表只读共享（通常是总索引文件的映射），堆上只放本轮新增的曲目。
         Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints =
-                new LinkedHashMap<>(base.tonalFingerprints);
-        if (!removedIds.isEmpty()) {
-            tonalFingerprints.keySet().removeIf(id -> !currentIds.contains(id));
-        }
+                new LayeredTonalFingerprints(base.tonalFingerprints);
+        removedIds.forEach(tonalFingerprints::remove);
         ExecutorCompletionService<FingerprintBuildResult> completion =
                 new ExecutorCompletionService<>(fingerprintExecutor);
         Set<Future<FingerprintBuildResult>> pendingTasks = ConcurrentHashMap.newKeySet();
@@ -690,7 +689,7 @@ public final class MusicRecognitionService implements AutoCloseable {
         }
         IndexSnapshot snapshot = new IndexSnapshot(
                 indexBuilder.build(), tonalBuilder.build(), Map.copyOf(indexedTracks),
-                Map.copyOf(tonalFingerprints), catalogEntries, System.currentTimeMillis());
+                tonalFingerprints, catalogEntries, System.currentTimeMillis());
         if (indexedTracks.size() > base.tracks.size()) {
             snapshot = persistSnapshot(snapshot, false, "持久化增量曲库声纹总索引失败，本次仍使用内存索引: {}");
         } else {
@@ -931,7 +930,12 @@ public final class MusicRecognitionService implements AutoCloseable {
             long builtAtMillis) {
         IndexSnapshot {
             tonalIndex = tonalIndex == null ? TonalFingerprintEngine.Index.builder().build() : tonalIndex;
-            tonalFingerprints = tonalFingerprints == null ? Map.of() : Map.copyOf(tonalFingerprints);
+            // 文件映射表与增量分层表按需取值，原样保留；Map.copyOf 会把全曲库声纹物化到堆上。
+            tonalFingerprints = tonalFingerprints == null ? Map.of()
+                    : tonalFingerprints instanceof MappedTonalFingerprints
+                            || tonalFingerprints instanceof LayeredTonalFingerprints
+                    ? tonalFingerprints
+                    : Map.copyOf(tonalFingerprints);
         }
 
         /** 创建不包含和声特征的内存快照。 */
@@ -1152,7 +1156,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                             input, hashCount, total, indexedIds, exactIndex);
                 }
                 Map<Long, int[]> tonalPostings = new HashMap<>();
-                Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new HashMap<>();
+                MappedTonalFingerprints.Builder tonalLocations = new MappedTonalFingerprints.Builder();
+                Set<Integer> tonalIds = new HashSet<>();
                 int tonalHashCount = readCount(input, MAX_TONAL_HASHES, "tonal hashes");
                 long totalTonalPostings = 0L;
                 long staleTonalPostings = 0L;
@@ -1197,20 +1202,17 @@ public final class MusicRecognitionService implements AutoCloseable {
                 int tonalTrackCount = readCount(input, MAX_TRACKS, "tonal tracks");
                 for (int i = 0; i < tonalTrackCount; i++) {
                     int musicId = input.readInt();
-                    if (!indexedIds.contains(musicId) || tonalFingerprints.containsKey(musicId)) {
+                    if (!indexedIds.contains(musicId) || !tonalIds.add(musicId)) {
                         throw new IOException("invalid tonal music id: " + musicId);
                     }
                     long sampleCount = input.readLong();
                     int frameCount = readCount(input, MAX_TONAL_FRAMES, "tonal frames");
-                    byte[] chroma = new byte[frameCount * 12];
-                    byte[] chords = new byte[frameCount];
-                    byte[] pitches = new byte[frameCount];
-                    input.readFully(chroma);
-                    input.readFully(chords);
-                    input.readFully(pitches);
-                    tonalFingerprints.put(musicId, new TonalFingerprintEngine.TonalFingerprint(
-                            chroma, chords, pitches, frameCount, sampleCount));
+                    // 只记下位置并跳过数据：声纹留在文件里，查询校验候选曲目时再按需映射读取。
+                    tonalLocations.add(musicId, counted.position, frameCount, sampleCount);
+                    input.skipNBytes(frameCount * 14L);
                 }
+                Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints =
+                        tonalLocations.map(file);
                 if (flat) {
                     // 数据流到此结束；其后是对齐的扁平段，一直到文件末尾。原生侧校验段头与长度。
                     long sectionOffset = Math.ceilDiv(counted.position, EXACT_SECTION_ALIGNMENT)
@@ -1226,7 +1228,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                 TonalFingerprintEngine.Index tonalIndex =
                         TonalFingerprintEngine.Index.restorePacked(tonalPostings, indexedCount);
                 IndexSnapshot loaded = new IndexSnapshot(
-                        index, tonalIndex, Map.copyOf(indexedTracks), Map.copyOf(tonalFingerprints),
+                        index, tonalIndex, Map.copyOf(indexedTracks), tonalFingerprints,
                         List.copyOf(storedCatalog), System.currentTimeMillis());
                 return Optional.of(flat ? loaded : convertToCurrentFormat(loaded, exactIndex));
             } catch (Exception e) {
@@ -1271,11 +1273,41 @@ public final class MusicRecognitionService implements AutoCloseable {
             return total;
         }
 
+        /** 记录已写出的字节数；DataOutputStream 自带的计数是 int，超过 2 GiB 会饱和。 */
+        private static final class CountingOutputStream extends java.io.FilterOutputStream {
+            private long position;
+
+            private CountingOutputStream(java.io.OutputStream output) {
+                super(output);
+            }
+
+            @Override
+            public void write(int value) throws IOException {
+                out.write(value);
+                position++;
+            }
+
+            @Override
+            public void write(byte[] bytes, int offset, int length) throws IOException {
+                out.write(bytes, offset, length);
+                position += length;
+            }
+        }
+
         private static final class CountingInputStream extends FilterInputStream {
             private long position;
 
             private CountingInputStream(InputStream input) {
                 super(input);
+            }
+
+            @Override
+            public long skip(long count) throws IOException {
+                long skipped = in.skip(count);
+                if (skipped > 0) {
+                    position += skipped;
+                }
+                return skipped;
             }
 
             @Override
@@ -1320,8 +1352,9 @@ public final class MusicRecognitionService implements AutoCloseable {
         /**
          * 原子地写出整份索引。
          *
-         * @return 经典索引已换成新文件映射的快照：所有增量层合并为一层，已删除曲目的 posting
-         *         被清除，原先占用原生堆的增量层随旧快照一起回收。写出成功但映射失败时返回原快照。
+         * @return 经典索引与和声声纹都已换成新文件映射的快照：所有增量层合并为一层，已删除曲目的
+         *         posting 被清除，原先占用原生堆的增量层、占用 Java 堆的新增声纹随旧快照一起回收。
+         *         写出成功但映射失败时返回原快照。
          */
         IndexSnapshot save(IndexSnapshot snapshot) throws IOException {
             Path parent = file.getParent();
@@ -1335,9 +1368,11 @@ public final class MusicRecognitionService implements AutoCloseable {
             Path temp = Files.createTempFile(parent, "library-", ".nfi.tmp");
             BitSet liveIds = new BitSet();
             long[] section;
+            MappedTonalFingerprints.Builder tonalLocations = new MappedTonalFingerprints.Builder();
             try {
-                try (DataOutputStream output = new DataOutputStream(
-                        new BufferedOutputStream(Files.newOutputStream(temp)))) {
+                try (CountingOutputStream counted = new CountingOutputStream(
+                        new BufferedOutputStream(Files.newOutputStream(temp)));
+                     DataOutputStream output = new DataOutputStream(counted)) {
                     output.writeInt(MAGIC);
                     output.writeInt(FORMAT_VERSION);
                     output.writeInt(AudioFingerprintEngine.ALGORITHM_VERSION);
@@ -1366,6 +1401,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                         output.writeInt(musicId);
                         output.writeLong(fingerprint.sampleCount());
                         output.writeInt(fingerprint.frameCount());
+                        tonalLocations.add(musicId, counted.position,
+                                fingerprint.frameCount(), fingerprint.sampleCount());
                         output.write(fingerprint.chroma(), 0, fingerprint.frameCount() * 12);
                         output.write(fingerprint.chords(), 0, fingerprint.frameCount());
                         output.write(fingerprint.pitches(), 0, fingerprint.frameCount());
@@ -1381,7 +1418,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                 RustFingerprintIndex mapped = RustFingerprintIndex.open(file, section[0], section[1]);
                 return new IndexSnapshot(
                         AudioFingerprintEngine.Index.restore(mapped, snapshot.tracks.size()),
-                        snapshot.tonalIndex, snapshot.tracks, snapshot.tonalFingerprints,
+                        snapshot.tonalIndex, snapshot.tracks, tonalLocations.map(file),
                         snapshot.catalogEntries, snapshot.builtAtMillis);
             } catch (IOException e) {
                 logger.warn("声纹总索引已写出但映射失败，本次继续使用内存索引: file={} error={}",

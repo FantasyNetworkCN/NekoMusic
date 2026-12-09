@@ -403,6 +403,97 @@ class MusicRecognitionPersistenceTest {
     }
 
     @Test
+    void tonalFingerprintsStayInTheIndexFileInsteadOfTheHeap() throws Exception {
+        Map<Integer, TonalFingerprintEngine.TonalFingerprint> originals = Map.of(
+                1, tonalFingerprint(24), 2, tonalFingerprint(30), 3, tonalFingerprint(36));
+        Map<Integer, MusicRecognitionService.Track> tracks = new java.util.HashMap<>();
+        List<MusicRecognitionService.CatalogEntry> catalog = new ArrayList<>();
+        TonalFingerprintEngine.Index.Builder tonalBuilder = TonalFingerprintEngine.Index.builder();
+        for (int id = 1; id <= 3; id++) {
+            tracks.put(id, track(id, "Track " + id));
+            catalog.add(entry(tracks.get(id), id + ".mp3", 100L + id, 1_000L * id));
+            tonalBuilder.add(id, originals.get(id));
+        }
+        AudioFingerprintEngine.Index exact = AudioFingerprintEngine.Index.build(Map.of(
+                1, fingerprint(landmark(100, 10), landmark(200, 210), landmark(300, 410))));
+        MusicRecognitionService.FullIndexDiskCache cache = cache();
+
+        MusicRecognitionService.IndexSnapshot saved = cache.save(new MusicRecognitionService.IndexSnapshot(
+                exact, tonalBuilder.build(), Map.copyOf(tracks), originals, List.copyOf(catalog), 1L));
+        MusicRecognitionService.IndexSnapshot restored = cache.load(catalog).orElseThrow();
+        for (MusicRecognitionService.IndexSnapshot snapshot : List.of(saved, restored)) {
+            assertTrue(snapshot.tonalFingerprints() instanceof MappedTonalFingerprints,
+                    "落盘与加载后的和声声纹应按需从文件映射读取");
+            assertEquals(3, snapshot.tonalFingerprints().size());
+            assertEquals(java.util.Set.of(1, 2, 3),
+                    new java.util.HashSet<>(snapshot.tonalFingerprints().keySet()));
+            for (int id = 1; id <= 3; id++) {
+                assertTrue(snapshot.tonalFingerprints().containsKey(id));
+                assertEquals(originals.get(id), snapshot.tonalFingerprints().get(id));
+            }
+            assertEquals(null, snapshot.tonalFingerprints().get(4));
+            assertFalse(snapshot.tonalFingerprints().containsKey(4));
+            for (int id = 1; id <= 3; id++) {
+                assertEquals(snapshot.tonalIndex().findBest(originals.get(id), originals),
+                        snapshot.tonalIndex().findBest(originals.get(id), snapshot.tonalFingerprints()),
+                        "映射读取的参考声纹必须与堆上的参考声纹给出相同的匹配结果");
+            }
+        }
+
+        // 增量：删除曲目 2、新增曲目 4，只在堆上保存变化的部分。
+        TonalFingerprintEngine.TonalFingerprint fourth = tonalFingerprint(40);
+        LayeredTonalFingerprints layered = new LayeredTonalFingerprints(restored.tonalFingerprints());
+        layered.remove(2);
+        layered.put(4, fourth);
+        assertEquals(3, layered.size());
+        assertEquals(java.util.Set.of(1, 3, 4), new java.util.HashSet<>(layered.keySet()));
+        assertEquals(null, layered.get(2));
+        assertFalse(layered.containsKey(2));
+        assertEquals(fourth, layered.get(4));
+        assertEquals(originals.get(3), layered.get(3));
+
+        // 在分层表之上再做一轮增量时合并成一层，结果与逐步修改一致。
+        LayeredTonalFingerprints again = new LayeredTonalFingerprints(layered);
+        again.put(2, tonalFingerprint(26));
+        again.remove(4);
+        assertEquals(java.util.Set.of(1, 2, 3), new java.util.HashSet<>(again.keySet()));
+        assertEquals(tonalFingerprint(26), again.get(2));
+        assertEquals(3, layered.size(), "后续增量不得改动已发布的上一层");
+        assertEquals(fourth, layered.get(4));
+
+        tracks.remove(2);
+        tracks.put(4, track(4, "Track 4"));
+        catalog.remove(1);
+        catalog.add(entry(tracks.get(4), "4.mp3", 104L, 4_000L));
+        TonalFingerprintEngine.Index.Builder nextTonal =
+                TonalFingerprintEngine.Index.builder(restored.tonalIndex());
+        nextTonal.add(4, fourth);
+        MusicRecognitionService.IndexSnapshot next = new MusicRecognitionService.IndexSnapshot(
+                restored.index(), nextTonal.build(), Map.copyOf(tracks), layered, List.copyOf(catalog), 2L);
+        assertTrue(next.tonalFingerprints() == layered, "快照不得把分层表整体复制到堆上");
+
+        MusicRecognitionService.IndexSnapshot resaved = cache.save(next);
+        MusicRecognitionService.IndexSnapshot reloaded = cache.load(catalog).orElseThrow();
+        for (MusicRecognitionService.IndexSnapshot snapshot : List.of(resaved, reloaded)) {
+            assertTrue(snapshot.tonalFingerprints() instanceof MappedTonalFingerprints);
+            assertEquals(java.util.Set.of(1, 3, 4),
+                    new java.util.HashSet<>(snapshot.tonalFingerprints().keySet()));
+            assertEquals(originals.get(1), snapshot.tonalFingerprints().get(1));
+            assertEquals(originals.get(3), snapshot.tonalFingerprints().get(3));
+            assertEquals(fourth, snapshot.tonalFingerprints().get(4));
+            assertEquals(null, snapshot.tonalFingerprints().get(2));
+            Map<Integer, TonalFingerprintEngine.TonalFingerprint> onHeap =
+                    Map.of(1, originals.get(1), 3, originals.get(3), 4, fourth);
+            for (TonalFingerprintEngine.TonalFingerprint query : onHeap.values()) {
+                assertEquals(snapshot.tonalIndex().findBest(query, onHeap),
+                        snapshot.tonalIndex().findBest(query, snapshot.tonalFingerprints()));
+            }
+        }
+        // 旧文件已被替换，但先前的映射视图仍然可读。
+        assertEquals(originals.get(2), restored.tonalFingerprints().get(2));
+    }
+
+    @Test
     void rejectsPersistedIndexWhenAudioManifestChanges() throws Exception {
         MusicRecognitionService.Track track = track(1, "First");
         List<MusicRecognitionService.CatalogEntry> original = List.of(entry(track, "1.mp3", 101L, 1_000L));

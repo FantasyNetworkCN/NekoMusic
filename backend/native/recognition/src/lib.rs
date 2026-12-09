@@ -83,9 +83,12 @@ extern "C" {
         offset: i64,
     ) -> *mut c_void;
     fn munmap(addr: *mut c_void, length: usize) -> i32;
+    fn madvise(addr: *mut c_void, length: usize, advice: i32) -> i32;
 }
 const PROT_READ: i32 = 1;
 const MAP_SHARED: i32 = 1;
+const MADV_NORMAL: i32 = 0;
+const MADV_RANDOM: i32 = 1;
 
 fn flat_offsets_bytes(hashes: usize) -> Option<usize> {
     hashes.checked_add(1)?.checked_mul(4)?.checked_add(7).map(|bytes| bytes & !7)
@@ -190,7 +193,17 @@ impl Mapped {
             return None;
         }
         mapped.sample = sample.into_boxed_slice();
+        mapped.advise(MADV_RANDOM);
         Some(mapped)
+    }
+
+    /// 查询是纯随机访问：默认的预读会为每次缺页多读约 128 KiB 用不到的相邻页，
+    /// 既拖慢冷查询，又在容器内存紧张时把真正在用的页挤出去。只是建议，失败可忽略。
+    fn advise(&self, advice: i32) {
+        // SAFETY: address/length 是本对象持有的有效映射。
+        unsafe {
+            madvise(self.address, self.length, advice);
+        }
     }
 
     fn hashes(&self) -> &[u64] {
@@ -429,6 +442,16 @@ impl Index {
     /// 不在其中的 posting 被丢弃，posting 全部失效的 hash 整条丢弃。
     /// 额外内存只与增量层大小有关，与基础层无关。
     fn export(&self, path: &Path, live: Option<&[u64]>) -> Option<[u64; 4]> {
+        // 导出要顺序读完整个映射层，期间恢复内核预读，结束（含失败返回）后改回随机访问。
+        struct Sequential<'a>(Vec<&'a Mapped>);
+        impl Drop for Sequential<'_> {
+            fn drop(&mut self) {
+                self.0.iter().for_each(|mapped| mapped.advise(MADV_RANDOM));
+            }
+        }
+        let sequential =
+            Sequential(self.layers().into_iter().filter_map(|layer| layer.mapped.as_ref()).collect());
+        sequential.0.iter().for_each(|mapped| mapped.advise(MADV_NORMAL));
         let keep = |posting: u64| match live {
             None => true,
             Some(words) => {
