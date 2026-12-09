@@ -26,8 +26,8 @@ fi
 # 按容器内存百分比设置堆上限会让“堆上限 + 堆外索引”超过 cgroup 限额，
 # 结果是容器被内核直接杀掉，而不是 JVM 先做 GC。因此堆用固定值，其余留给索引。
 # 需要调整时设置 NEKO_JAVA_HEAP_MAX / NEKO_JAVA_HEAP_INITIAL（如 3g、768m）。
-JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-2g}"
-JAVA_HEAP_INITIAL="${NEKO_JAVA_HEAP_INITIAL:-512m}"
+JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-1536m}"
+JAVA_HEAP_INITIAL="${NEKO_JAVA_HEAP_INITIAL:-256m}"
 
 echo "启动 NekoMusic 后端 JAR：$JAR_PATH（堆上限 $JAVA_HEAP_MAX）"
 exec java -server \

@@ -42,10 +42,40 @@ struct Slot {
     length: u32,
 }
 
+const POSTING_BYTES: usize = 5;
+const POSTING_FRAME_BITS: u32 = 18;
+const POSTING_FRAME_MASK: u64 = (1 << POSTING_FRAME_BITS) - 1;
+
+#[cfg(test)]
+const POSTING_ID_MASK: u64 = (1 << 22) - 1;
+
+#[cfg(test)]
+fn pack_posting(posting: u64) -> [u8; POSTING_BYTES] {
+    let packed = (((posting >> 32) & POSTING_ID_MASK) << POSTING_FRAME_BITS)
+        | (posting & POSTING_FRAME_MASK);
+    [
+        packed as u8,
+        (packed >> 8) as u8,
+        (packed >> 16) as u8,
+        (packed >> 24) as u8,
+        (packed >> 32) as u8,
+    ]
+}
+
+fn unpack_posting(bytes: &[u8], index: usize) -> u64 {
+    let at = index * POSTING_BYTES;
+    let packed = bytes[at] as u64
+        | (bytes[at + 1] as u64) << 8
+        | (bytes[at + 2] as u64) << 16
+        | (bytes[at + 3] as u64) << 24
+        | (bytes[at + 4] as u64) << 32;
+    ((packed >> POSTING_FRAME_BITS) << 32) | (packed & POSTING_FRAME_MASK)
+}
+
 #[derive(Default)]
 pub struct Index {
     slots: Box<[Slot]>,
-    postings: Box<[u64]>,
+    postings: Box<[u8]>,
     entries: usize,
     total_postings: u64,
     base: Option<Arc<Index>>,
@@ -71,8 +101,9 @@ impl Index {
         slots.try_reserve_exact(capacity).ok()?;
         slots.resize(capacity, Slot::default());
         let mut values = Vec::new();
-        values.try_reserve_exact(postings).ok()?;
-        values.resize(postings, 0);
+        let posting_bytes = postings.checked_mul(POSTING_BYTES)?;
+        values.try_reserve_exact(posting_bytes).ok()?;
+        values.resize(posting_bytes, 0);
         Some(Self {
             slots: slots.into_boxed_slice(),
             postings: values.into_boxed_slice(),
@@ -82,7 +113,7 @@ impl Index {
         })
     }
 
-    fn own(&self, hash: u64) -> Option<&[u64]> {
+    fn own(&self, hash: u64) -> Option<&[u8]> {
         let mask = self.slots.len() - 1;
         let mut at = bucket(hash) & mask;
         loop {
@@ -91,21 +122,21 @@ impl Index {
                 return None;
             }
             if slot.hash == hash {
+                let start = slot.offset as usize * POSTING_BYTES;
                 return Some(
-                    &self.postings
-                        [slot.offset as usize..slot.offset as usize + slot.length as usize],
+                    &self.postings[start..start + slot.length as usize * POSTING_BYTES],
                 );
             }
             at = (at + 1) & mask;
         }
     }
 
-    fn get(&self, hash: u64) -> Option<&[u64]> {
+    fn get(&self, hash: u64) -> Option<&[u8]> {
         self.own(hash)
             .or_else(|| self.base.as_ref().and_then(|base| base.get(hash)))
     }
 
-    fn visit_postings<F: FnMut(&[u64])>(&self, hash: u64, visit: &mut F) {
+    fn visit_postings<F: FnMut(&[u8])>(&self, hash: u64, visit: &mut F) {
         if let Some(base) = &self.base {
             base.visit_postings(hash, visit);
         }
@@ -120,7 +151,7 @@ impl Index {
             || length > u32::MAX as usize
             || offset
                 .checked_add(length)
-                .is_none_or(|end| end > self.postings.len())
+                .is_none_or(|end| end > self.postings.len() / POSTING_BYTES)
         {
             return false;
         }
@@ -148,11 +179,23 @@ impl Index {
         false
     }
 
+    #[cfg(test)]
+    fn set_posting(&mut self, index: usize, posting: u64) {
+        let at = index * POSTING_BYTES;
+        self.postings[at..at + POSTING_BYTES].copy_from_slice(&pack_posting(posting));
+    }
+
+    #[cfg(test)]
+    fn unpacked(&self, hash: u64) -> Option<Vec<u64>> {
+        self.get(hash)
+            .map(|bytes| (0..bytes.len() / POSTING_BYTES).map(|i| unpack_posting(bytes, i)).collect())
+    }
+
     fn bytes(&self) -> usize {
         size_of::<Self>()
             + 2 * size_of::<usize>()
             + self.slots.len() * size_of::<Slot>()
-            + self.postings.len() * 8
+            + self.postings.len()
             + self.base.as_ref().map_or(0, |base| base.bytes())
     }
 }
@@ -282,11 +325,13 @@ fn find(
         if start <= end {
             for candidate in start..=end {
                 index.visit_postings(candidate as u64, &mut |postings| {
-                    if postings.is_empty() || postings.len() > maximum {
+                    let posting_count = postings.len() / POSTING_BYTES;
+                    if posting_count == 0 || posting_count > maximum {
                         return;
                     }
                     any = true;
-                    for &posting in postings {
+                    for i in 0..posting_count {
+                        let posting = unpack_posting(postings, i);
                         by_music
                             .entry((posting >> 32) as i32)
                             .or_default()
@@ -406,7 +451,7 @@ pub unsafe extern "C" fn neko_index_new(
 /// # Safety
 /// index 必须存活；返回内存仅允许在 seal 前由唯一构建线程写入。
 #[no_mangle]
-pub unsafe extern "C" fn neko_index_values(index: *const Index) -> *mut u64 {
+pub unsafe extern "C" fn neko_index_values(index: *const Index) -> *mut u8 {
     let mut owner = std::mem::ManuallyDrop::new(Arc::from_raw(index));
     Arc::get_mut(&mut owner)
         .map(|index| index.postings.as_mut_ptr())
@@ -420,10 +465,10 @@ pub unsafe extern "C" fn neko_index_get(
     index: *const Index,
     hash: u64,
     output: *mut u64,
-) -> *const u64 {
+) -> *const u8 {
     match (*index).get(hash) {
         Some(values) => {
-            *output = values.len() as u64;
+            *output = (values.len() / POSTING_BYTES) as u64;
             values.as_ptr()
         }
         None => {
@@ -492,7 +537,9 @@ pub unsafe extern "C" fn neko_index_seal(index: *const Index, expected: u64) -> 
             if slot.length == 0 {
                 continue;
             }
-            if slot.offset as u64 + slot.length as u64 > index.postings.len() as u64 {
+            if slot.offset as u64 + slot.length as u64
+                > index.postings.len() as u64 / POSTING_BYTES as u64
+            {
                 return -1;
             }
             own_entries += 1;
@@ -561,21 +608,25 @@ mod tests {
     #[test]
     fn indexes_full_hashes_and_layers_with_shared_base() {
         let mut base = Index::new(3, 3, None).unwrap();
-        base.postings.copy_from_slice(&[11, 22, 33]);
+        base.set_posting(0, 11);
+        base.set_posting(1, 22);
+        base.set_posting(2, 33);
         assert!(base.insert(0, 0, 1));
         assert!(base.insert(u64::MAX, 1, 1));
         assert!(base.insert(1 << 56, 2, 1));
-        assert_eq!(base.get(0), Some(&[11][..]));
+        assert_eq!(base.unpacked(0), Some(vec![11]));
         let base = Arc::new(base);
         let mut next = Index::new(2, 3, Some(base.clone())).unwrap();
-        next.postings.copy_from_slice(&[44, 55, 66]);
+        next.set_posting(0, 44);
+        next.set_posting(1, 55);
+        next.set_posting(2, 66);
         assert!(next.insert(0, 0, 2));
         assert!(next.insert(2 << 56, 2, 1));
         assert_eq!(next.entries, 4);
         assert_eq!(next.total_postings, 6);
-        assert_eq!(next.get(0), Some(&[44, 55][..]));
-        assert_eq!(next.get(u64::MAX), Some(&[22][..]));
-        assert_eq!(base.get(0), Some(&[11][..]));
+        assert_eq!(next.unpacked(0), Some(vec![44, 55]));
+        assert_eq!(next.unpacked(u64::MAX), Some(vec![22]));
+        assert_eq!(base.unpacked(0), Some(vec![11]));
         assert!(!next.insert(0, 0, 1));
         assert!(!next.insert(9, 9, 1));
     }
@@ -589,7 +640,7 @@ mod tests {
                 let hash = high + 10_000 + i * 100;
                 let time = i * 60;
                 let offset = query.len() / 4;
-                index.postings[offset] = (7 << 32) | (time + 500);
+                index.set_posting(offset, (7 << 32) | (time + 500));
                 assert!(index.insert(hash, offset, 1));
                 query.extend([hash, time, hash, time]);
             }

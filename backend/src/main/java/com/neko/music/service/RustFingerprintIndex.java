@@ -30,6 +30,10 @@ import static java.lang.foreign.ValueLayout.*;
  */
 final class RustFingerprintIndex extends FingerprintPostings {
     private static final Bindings NATIVE = load();
+    private static final int POSTING_BYTES = 5;
+    private static final long POSTING_FRAME_BITS = 18;
+    private static final long POSTING_FRAME_MASK = (1L << POSTING_FRAME_BITS) - 1;
+    private static final long POSTING_ID_MASK = (1L << 22) - 1;
     private final Arena owner = Arena.ofAuto();
     private final MemorySegment handle;
     private final MemorySegment slots;
@@ -50,8 +54,9 @@ final class RustFingerprintIndex extends FingerprintPostings {
             for (var entry : additions.entrySet()) {
                 long[] posting = entry.getValue();
                 insert(slots, capacity, entry.getKey(), offset, posting.length);
-                MemorySegment.copy(posting, 0, values, JAVA_LONG, offset * 8, posting.length);
-                offset += posting.length;
+                for (long value : posting) {
+                    writePacked(values, offset++, value);
+                }
             }
         });
     }
@@ -78,7 +83,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
                     for (int j = 0; j < length; j++) {
                         long posting = input.readLong();
                         // 增量层允许保留已删除曲目的旧 posting；查询会按曲目快照过滤。
-                        values.set(JAVA_LONG, (offset + j) * 8, posting);
+                        writePacked(values, offset + j, posting);
                     }
                     offset += length;
                 }
@@ -146,7 +151,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
             MemorySegment rawSlots = (MemorySegment) NATIVE.slots.invokeExact(created);
             MemorySegment rawValues = (MemorySegment) NATIVE.values.invokeExact(created);
             MemorySegment writableSlots = rawSlots.reinterpret(capacity * 16L);
-            MemorySegment writableValues = rawValues.reinterpret(ownCount * 8L);
+            MemorySegment writableValues = rawValues.reinterpret(ownCount * POSTING_BYTES);
             writer.write(writableSlots, writableValues, capacity);
             int status = (int) NATIVE.seal.invokeExact(created, (long) hashes);
             if (status != 0) {
@@ -158,7 +163,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
             handle = created.reinterpret(0, owner, RustFingerprintIndex::release);
             cleanupRegistered = true;
             slots = rawSlots.reinterpret(capacity * 16L, owner, null).asReadOnly();
-            values = rawValues.reinterpret(ownCount * 8L, owner, null).asReadOnly();
+            values = rawValues.reinterpret(ownCount * POSTING_BYTES, owner, null).asReadOnly();
             initialized = true;
         } catch (Throwable error) {
             throw failed(error);
@@ -256,12 +261,33 @@ final class RustFingerprintIndex extends FingerprintPostings {
             output.writeLong(hash);
             output.writeInt(kept);
             for (int i = 0; i < length; i++) {
-                long posting = values.get(JAVA_LONG, offset * 8L + i * 8L);
+                long posting = readPacked(values, offset + i);
                 if (live == null || live.test((int) (posting >>> 32))) {
                     output.writeLong(posting);
                 }
             }
         }
+    }
+
+    private static void writePacked(MemorySegment values, long index, long posting) {
+        long packed = (((posting >>> 32) & POSTING_ID_MASK) << POSTING_FRAME_BITS)
+                | (posting & POSTING_FRAME_MASK);
+        long offset = index * POSTING_BYTES;
+        values.set(JAVA_BYTE, offset, (byte) packed);
+        values.set(JAVA_BYTE, offset + 1, (byte) (packed >>> 8));
+        values.set(JAVA_BYTE, offset + 2, (byte) (packed >>> 16));
+        values.set(JAVA_BYTE, offset + 3, (byte) (packed >>> 24));
+        values.set(JAVA_BYTE, offset + 4, (byte) (packed >>> 32));
+    }
+
+    private static long readPacked(MemorySegment values, long index) {
+        long offset = index * POSTING_BYTES;
+        long packed = (values.get(JAVA_BYTE, offset) & 0xffL)
+                | ((values.get(JAVA_BYTE, offset + 1) & 0xffL) << 8)
+                | ((values.get(JAVA_BYTE, offset + 2) & 0xffL) << 16)
+                | ((values.get(JAVA_BYTE, offset + 3) & 0xffL) << 24)
+                | ((values.get(JAVA_BYTE, offset + 4) & 0xffL) << 32);
+        return ((packed >>> POSTING_FRAME_BITS) << 32) | (packed & POSTING_FRAME_MASK);
     }
 
     private int liveCount(long offset, int length, IntPredicate live) {
@@ -270,7 +296,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
         }
         int kept = 0;
         for (int i = 0; i < length; i++) {
-            if (live.test((int) (values.get(JAVA_LONG, offset * 8L + i * 8L) >>> 32))) {
+            if (live.test((int) (readPacked(values, offset + i) >>> 32))) {
                 kept++;
             }
         }
@@ -294,24 +320,21 @@ final class RustFingerprintIndex extends FingerprintPostings {
     }
 
     private long[] ownPostings(long hash) {
-        if (!owns(hash)) {
-            return null;
-        }
-        try (Arena request = Arena.ofConfined()) {
-            MemorySegment length = request.allocate(JAVA_LONG);
-            MemorySegment found = (MemorySegment) NATIVE.get.invokeExact(handle, hash, length);
-            long count = length.get(JAVA_LONG, 0);
-            if (found.address() == 0) {
-                return null;
+        int mask = capacity - 1;
+        int at = (int) nativeBucket(hash) & mask;
+        while (slots.get(JAVA_INT, at * 16L + 12) != 0) {
+            if (slots.get(JAVA_LONG, at * 16L) == hash) {
+                int length = slots.get(JAVA_INT, at * 16L + 12);
+                long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, at * 16L + 8));
+                long[] value = new long[length];
+                for (int i = 0; i < length; i++) {
+                    value[i] = readPacked(values, offset + i);
+                }
+                return value;
             }
-            long[] value = found.reinterpret(count * 8).toArray(JAVA_LONG);
-            // 原生 get 在增量层命中时只返回本层；基础层由 Java 侧继续拼接。
-            return value;
-        } catch (Throwable error) {
-            throw failed(error);
-        } finally {
-            Reference.reachabilityFence(this);
+            at = (at + 1) & mask;
         }
+        return null;
     }
 
     @Override
