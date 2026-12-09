@@ -184,6 +184,142 @@ class MusicRecognitionIndexRefreshTest {
     }
 
     @Test
+    void lowMemoryModeStillBuildsIncrementalIndexForNewTracks() throws Exception {
+        MutableCatalog initialCatalog = new MutableCatalog(List.of(track(1), track(2)), false);
+        FakeDecoder initialDecoder = new FakeDecoder();
+        initialDecoder.put("1.mp3", fingerprint(100_000));
+        initialDecoder.put("2.mp3", fingerprint(200_000));
+        Path one = Files.writeString(audioFile("1.mp3"), "1.mp3");
+        Path two = Files.writeString(audioFile("2.mp3"), "2.mp3");
+        Map<Integer, Path> audioFiles = Map.of(1, one, 2, two);
+        MusicRecognitionService first = service(initialCatalog, initialDecoder, audioFiles);
+        try {
+            first.warmUp();
+            awaitIndexed(first, 2, 10);
+        } finally {
+            first.close();
+        }
+
+        ConfigManager lowMemoryConfig = new ConfigManager();
+        lowMemoryConfig.applyOverrides(Map.of(
+                "music_recognition.index_auto_full_rebuild_enabled", "false"));
+        FakeDecoder queryDecoder = new FakeDecoder();
+        queryDecoder.put("3.mp3", fingerprint(300_000));
+        queryDecoder.put("query3.wav", fingerprint(300_000));
+        queryDecoder.put("query1.wav", fingerprint(100_000));
+        MutableCatalog changedCatalog = new MutableCatalog(List.of(track(1), track(2), track(3)), false);
+        Map<Integer, Path> changedAudioFiles = Map.of(
+                1, one,
+                2, two,
+                3, Files.writeString(audioFile("3.mp3"), "3.mp3"));
+        MusicRecognitionService restarted = service(
+                changedCatalog, queryDecoder, changedAudioFiles,
+                new MusicRecognitionService.FullIndexDiskCache(tempDirectory.resolve("library.nfi")),
+                lowMemoryConfig);
+        try {
+            restarted.warmUp();
+            awaitIndexed(restarted, 3, 10);
+            assertEquals(1, queryDecoder.decodeCount(),
+                    "低内存模式应只解码新增曲目");
+            Optional<MusicRecognitionService.RecognitionResult> result =
+                    restarted.recognize(tempDirectory.resolve("query3.wav"));
+            assertTrue(result.isPresent(), "增量加入的新曲目应可识曲");
+            assertEquals(3, result.orElseThrow().track().id());
+        } finally {
+            restarted.close();
+        }
+    }
+
+    @Test
+    void lowMemoryModeDefersFullRebuildForChangedAudio() throws Exception {
+        MutableCatalog initialCatalog = new MutableCatalog(List.of(track(1), track(2)), false);
+        FakeDecoder initialDecoder = new FakeDecoder();
+        initialDecoder.put("1.mp3", fingerprint(100_000));
+        initialDecoder.put("2.mp3", fingerprint(200_000));
+        Path one = Files.writeString(audioFile("1.mp3"), "1.mp3");
+        Path two = Files.writeString(audioFile("2.mp3"), "2.mp3");
+        Map<Integer, Path> audioFiles = Map.of(1, one, 2, two);
+        MusicRecognitionService first = service(initialCatalog, initialDecoder, audioFiles);
+        try {
+            first.warmUp();
+            awaitIndexed(first, 2, 10);
+        } finally {
+            first.close();
+        }
+
+        Files.writeString(audioFiles.get(1), "replaced-audio");
+        ConfigManager lowMemoryConfig = new ConfigManager();
+        lowMemoryConfig.applyOverrides(Map.of(
+                "music_recognition.index_auto_full_rebuild_enabled", "false"));
+        FakeDecoder queryDecoder = new FakeDecoder();
+        queryDecoder.put("query1.wav", fingerprint(100_000));
+        MusicRecognitionService restarted = service(
+                new MutableCatalog(List.of(track(1), track(2)), false),
+                queryDecoder, audioFiles,
+                new MusicRecognitionService.FullIndexDiskCache(tempDirectory.resolve("library.nfi")),
+                lowMemoryConfig);
+        try {
+            restarted.warmUp();
+            awaitIndexed(restarted, 2, 10);
+            assertEquals(0, queryDecoder.decodeCount(),
+                    "结构性音频变化不应在主进程触发全量解码");
+            Optional<MusicRecognitionService.RecognitionResult> result =
+                    restarted.recognize(tempDirectory.resolve("query1.wav"));
+            assertTrue(result.isPresent(), "跳过全量重建后旧索引仍应可用");
+            assertEquals(1, result.orElseThrow().track().id());
+        } finally {
+            restarted.close();
+        }
+    }
+
+    @Test
+    void lowMemoryModeAppliesAddedAndRemovedTracks() throws Exception {
+        Path one = Files.writeString(audioFile("1.mp3"), "1.mp3");
+        Path two = Files.writeString(audioFile("2.mp3"), "2.mp3");
+        Path three = Files.writeString(audioFile("3.mp3"), "3.mp3");
+        Map<Integer, Path> initialAudioFiles = Map.of(1, one, 2, two, 3, three);
+        FakeDecoder initialDecoder = new FakeDecoder();
+        initialDecoder.put("1.mp3", fingerprint(100_000));
+        initialDecoder.put("2.mp3", fingerprint(200_000));
+        initialDecoder.put("3.mp3", fingerprint(300_000));
+        MusicRecognitionService first = service(
+                new MutableCatalog(List.of(track(1), track(2), track(3)), false),
+                initialDecoder, initialAudioFiles);
+        try {
+            first.warmUp();
+            awaitIndexed(first, 3, 10);
+        } finally {
+            first.close();
+        }
+
+        ConfigManager lowMemoryConfig = new ConfigManager();
+        lowMemoryConfig.applyOverrides(Map.of(
+                "music_recognition.index_auto_full_rebuild_enabled", "false"));
+        FakeDecoder queryDecoder = new FakeDecoder();
+        queryDecoder.put("4.mp3", fingerprint(400_000));
+        queryDecoder.put("query4.wav", fingerprint(400_000));
+        queryDecoder.put("query2.wav", fingerprint(200_000));
+        Path four = Files.writeString(audioFile("4.mp3"), "4.mp3");
+        MusicRecognitionService restarted = service(
+                new MutableCatalog(List.of(track(1), track(3), track(4)), false),
+                queryDecoder, Map.of(1, one, 3, three, 4, four),
+                new MusicRecognitionService.FullIndexDiskCache(tempDirectory.resolve("library.nfi")),
+                lowMemoryConfig);
+        try {
+            restarted.warmUp();
+            awaitIndexed(restarted, 4, 10);
+            Optional<MusicRecognitionService.RecognitionResult> added =
+                    restarted.recognize(tempDirectory.resolve("query4.wav"));
+            assertTrue(added.isPresent(), "新增曲目应通过低内存增量进入索引");
+            assertEquals(4, added.orElseThrow().track().id());
+            assertTrue(restarted.recognize(tempDirectory.resolve("query2.wav")).isEmpty(),
+                    "删除曲目的陈旧 posting 不应继续返回结果");
+        } finally {
+            restarted.close();
+        }
+    }
+
+    @Test
     void metadataOnlyCatalogChangesReuseIndexWithoutRewriteOrDecode() throws Exception {
         MusicRecognitionService.Track track = track(1);
         Path audio = audioFile("1.mp3");
@@ -246,8 +382,17 @@ class MusicRecognitionIndexRefreshTest {
             FakeDecoder decoder,
             Map<Integer, Path> audioFiles,
             MusicRecognitionService.FullIndexDiskCache fullIndexCache) {
+        return service(catalog, decoder, audioFiles, fullIndexCache, new ConfigManager());
+    }
+
+    private MusicRecognitionService service(
+            MutableCatalog catalog,
+            FakeDecoder decoder,
+            Map<Integer, Path> audioFiles,
+            MusicRecognitionService.FullIndexDiskCache fullIndexCache,
+            ConfigManager config) {
         return new MusicRecognitionService(
-                new ConfigManager(),
+                config,
                 catalog,
                 decoder,
                 decoder,

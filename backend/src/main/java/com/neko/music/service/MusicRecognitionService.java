@@ -150,7 +150,8 @@ public final class MusicRecognitionService implements AutoCloseable {
             return;
         }
         startBuildIfNeeded();
-        logger.info("听歌识曲索引预热已启动");
+        logger.info("听歌识曲索引预热已启动：优先增量更新，{}全量重建",
+                config.isMusicRecognitionIndexAutoFullRebuildEnabled() ? "允许" : "禁止服务内");
     }
 
     public Optional<RecognitionResult> recognize(Path uploadedAudio)
@@ -240,6 +241,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                         Math.max(0d, value.offsetSeconds()),
                         query.durationSeconds()));
             }
+            // 低内存增量索引保留旧 posting，但会从曲目快照移除已删除歌曲；
+            // 陈旧命中不应阻断后续和声匹配。
         }
 
         Optional<TonalFingerprintEngine.Match> tonal = snapshot.tonalIndex.findBest(
@@ -309,7 +312,8 @@ public final class MusicRecognitionService implements AutoCloseable {
         IndexSnapshot ready = currentIndex;
         if (ready != null) {
             long ageMillis = System.currentTimeMillis() - ready.builtAtMillis;
-            if (ageMillis >= TimeUnit.SECONDS.toMillis(config.getMusicRecognitionIndexRefreshSeconds())) {
+            if (ageMillis >= TimeUnit.SECONDS.toMillis(
+                    config.getMusicRecognitionIndexRefreshSeconds())) {
                 startBuildIfNeeded();
             }
             return ready;
@@ -431,12 +435,20 @@ public final class MusicRecognitionService implements AutoCloseable {
             return incrementalBase;
         }
         if (incrementalBase != null
-                && isAudioAppendOnlyCatalog(incrementalBase.catalogEntries, catalogEntries)) {
+                && isAudioIncrementalCatalog(incrementalBase.catalogEntries, catalogEntries)) {
             IndexSnapshot incremental = buildIncrementalIndex(
                     incrementalBase, catalogTracks, audioFiles, catalogEntries, started);
             if (incremental != null) {
                 return incremental;
             }
+        }
+        if (!config.isMusicRecognitionIndexAutoFullRebuildEnabled()) {
+            if (incrementalBase != null) {
+                logger.warn("曲库发生非追加变化，已跳过服务进程内全量重建，继续使用上一版声纹索引: indexedMusic={}",
+                        incrementalBase.index.musicCount());
+                return incrementalBase;
+            }
+            throw new IOException("缺少可用持久化声纹索引，且服务进程内全量重建已关闭");
         }
         Map<Integer, Track> indexedTracks = new LinkedHashMap<>();
         Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new LinkedHashMap<>();
@@ -569,6 +581,9 @@ public final class MusicRecognitionService implements AutoCloseable {
             List<CatalogEntry> catalogEntries,
             long started) throws Exception {
         Set<Integer> baseIds = new HashSet<>(base.tracks.keySet());
+        Set<Integer> currentIds = new HashSet<>(catalogTracks.stream().map(Track::id).toList());
+        Set<Integer> removedIds = new HashSet<>(baseIds);
+        removedIds.removeAll(currentIds);
         List<Track> addedTracks = catalogTracks.stream()
                 .filter(track -> !baseIds.contains(track.id()))
                 .toList();
@@ -594,14 +609,17 @@ public final class MusicRecognitionService implements AutoCloseable {
             return snapshot;
         }
 
-        logger.info("检测到可增量更新的曲库变化，开始增量构建声纹索引: added={}, baseIndexed={}, baseHashes={}",
-                addedTracks.size(), base.index.musicCount(), base.index.uniqueHashCount());
+        logger.info("检测到可增量更新的曲库变化，开始增量构建声纹索引: added={}, removed={}, baseIndexed={}, baseHashes={}",
+                addedTracks.size(), removedIds.size(), base.index.musicCount(), base.index.uniqueHashCount());
         AudioFingerprintEngine.Index.Builder indexBuilder =
                 AudioFingerprintEngine.Index.builder(base.index);
         TonalFingerprintEngine.Index.Builder tonalBuilder =
                 TonalFingerprintEngine.Index.builder(base.tonalIndex);
         Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints =
                 new LinkedHashMap<>(base.tonalFingerprints);
+        if (!removedIds.isEmpty()) {
+            tonalFingerprints.keySet().removeIf(id -> !currentIds.contains(id));
+        }
         ExecutorCompletionService<FingerprintBuildResult> completion =
                 new ExecutorCompletionService<>(fingerprintExecutor);
         Set<Future<FingerprintBuildResult>> pendingTasks = ConcurrentHashMap.newKeySet();
@@ -726,24 +744,31 @@ public final class MusicRecognitionService implements AutoCloseable {
      * 是否可以沿用旧倒排表、只补齐变化的部分。
      *
      * <p>posting 只由音频内容决定，标题 / 歌手 / 专辑 / 播放数 / {@code updated_at}
-     * 的变化不应触发全量重建。因此这里只比较曲目集合与音频资产（文件名、大小、mtime）：
-     * 旧曲目全部保留且音频未变、允许有新曲目时即可增量更新。</p>
+     * 的变化不应触发全量重建。旧曲目允许被删除；仍在曲库中的旧曲目以文件名和大小
+     * 确认音频未替换。文件系统复制导致的 mtime 毫秒误差不视为音频变化。</p>
      */
-    private static boolean isAudioAppendOnlyCatalog(
+    private static boolean isAudioIncrementalCatalog(
             List<CatalogEntry> baseCatalog,
             List<CatalogEntry> currentCatalog) {
-        if (currentCatalog.size() < baseCatalog.size()) {
-            return false;
-        }
         Map<Integer, CatalogEntry> currentById = new HashMap<>(currentCatalog.size());
         currentCatalog.forEach(entry -> currentById.put(entry.track.id(), entry));
         for (CatalogEntry oldEntry : baseCatalog) {
             CatalogEntry currentEntry = currentById.get(oldEntry.track.id());
-            if (currentEntry == null || !Objects.equals(oldEntry.audio, currentEntry.audio)) {
+            if (currentEntry == null) {
+                continue;
+            }
+            if (!sameAudioIdentity(oldEntry.audio(), currentEntry.audio())) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean sameAudioIdentity(AudioAsset left, AudioAsset right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.fileName().equals(right.fileName()) && left.size() == right.size();
     }
 
     private FingerprintBuildResult generateFingerprint(Track track, Path audio) {
@@ -1246,12 +1271,16 @@ public final class MusicRecognitionService implements AutoCloseable {
                     }
 
                     Map<Long, long[]> postings = snapshot.index.postingsView();
-                    output.writeInt(postings.size());
-                    for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
-                        output.writeLong(entry.getKey());
-                        output.writeInt(entry.getValue().length);
-                        for (long posting : entry.getValue()) {
-                            output.writeLong(posting);
+                    if (postings instanceof RustFingerprintIndex nativeIndex) {
+                        nativeIndex.writeTo(output);
+                    } else {
+                        output.writeInt(postings.size());
+                        for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
+                            output.writeLong(entry.getKey());
+                            output.writeInt(entry.getValue().length);
+                            for (long posting : entry.getValue()) {
+                                output.writeLong(posting);
+                            }
                         }
                     }
 

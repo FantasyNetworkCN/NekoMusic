@@ -4,6 +4,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -14,7 +15,9 @@ import java.lang.ref.Reference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractSet;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -200,6 +203,48 @@ final class RustFingerprintIndex extends FingerprintPostings {
 
     long nativeBytes() {
         return nativeBytes;
+    }
+
+    /**
+     * 直接将完整索引写入持久化流，不把 posting 复制成 Java 数组。
+     * 写入顺序与 {@link #entrySet()} 一致：先写基础层，再用覆盖层排除被覆盖的 key。
+     */
+    void writeTo(DataOutputStream output) throws IOException {
+        output.writeInt(size);
+        writeEntries(output, List.of());
+    }
+
+    private void writeEntries(DataOutputStream output, List<RustFingerprintIndex> owners)
+            throws IOException {
+        if (base != null) {
+            List<RustFingerprintIndex> inherited = new ArrayList<>(owners.size() + 1);
+            inherited.addAll(owners);
+            inherited.add(this);
+            base.writeEntries(output, inherited);
+        }
+        for (int slot = 0; slot < capacity; slot++) {
+            int length = slots.get(JAVA_INT, slot * 16L + 12);
+            if (length == 0) {
+                continue;
+            }
+            long hash = slots.get(JAVA_LONG, slot * 16L);
+            boolean overridden = false;
+            for (RustFingerprintIndex owner : owners) {
+                if (owner.owns(hash)) {
+                    overridden = true;
+                    break;
+                }
+            }
+            if (overridden) {
+                continue;
+            }
+            long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
+            output.writeLong(hash);
+            output.writeInt(length);
+            for (int i = 0; i < length; i++) {
+                output.writeLong(values.get(JAVA_LONG, offset * 8L + i * 8L));
+            }
+        }
     }
 
     @Override
