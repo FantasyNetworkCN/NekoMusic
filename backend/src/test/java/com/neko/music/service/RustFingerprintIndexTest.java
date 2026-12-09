@@ -151,6 +151,30 @@ class RustFingerprintIndexTest {
     }
 
     @Test
+    void relaxedThresholdsExposeTheNearestRejectedCandidate() {
+        List<AudioFingerprintEngine.Landmark> reference = new ArrayList<>();
+        List<AudioFingerprintEngine.Landmark> partial = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            reference.add(new AudioFingerprintEngine.Landmark(10_000L + i * 1_000L, 500 + i * 60));
+            if (i < 4) {
+                partial.add(new AudioFingerprintEngine.Landmark(10_000L + i * 1_000L, i * 60));
+            }
+        }
+        AudioFingerprintEngine.Index index = AudioFingerprintEngine.Index.build(Map.of(
+                7, new AudioFingerprintEngine.Fingerprint(reference, 20L * AudioFingerprintEngine.SAMPLE_RATE)));
+        AudioFingerprintEngine.Fingerprint query = new AudioFingerprintEngine.Fingerprint(
+                partial, 8L * AudioFingerprintEngine.SAMPLE_RATE);
+
+        // 只对齐了 4 个特征点：按线上门槛（至少 6 个）判为未命中……
+        assertTrue(index.findBest(query, 6, 0.08).isEmpty());
+        // ……放宽门槛后能看到它其实是正确的歌，未命中日志据此说明“差多少”。
+        AudioFingerprintEngine.Match nearest = index.findBest(query, 3, 0d).orElseThrow();
+        assertEquals(7, nearest.musicId());
+        assertEquals(4, nearest.alignedLandmarks());
+        assertEquals(500, nearest.offsetFrames());
+    }
+
+    @Test
     void incrementalNativeIndexRemainsQueryableAcrossCollectionAndConcurrentCalls() throws Exception {
         List<AudioFingerprintEngine.Landmark> points = new ArrayList<>();
         List<AudioFingerprintEngine.Landmark> query = new ArrayList<>();
