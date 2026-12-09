@@ -4,7 +4,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -12,30 +11,40 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
 import java.lang.ref.Reference;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractSet;
+import java.util.BitSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.IntPredicate;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /**
  * Rust 所有的经典声纹索引。FFM 每次批量传入查询，posting 不在 Java 堆里留副本。
  * 自动 Arena 释放原生 Arc；查询期间通过 reachabilityFence 保证句柄仍然存活。
+ *
+ * <p>一层有两种形态：</p>
+ * <ul>
+ *   <li>映射层（{@link #open}）：只读映射持久化文件里的扁平段，数据是可回收的文件页缓存，
+ *       不占匿名内存；重启后的整份索引就是一个映射层。</li>
+ *   <li>哈希表层（{@link #create} / {@link #read}）：原生堆内存，只用于进程内的增量追加
+ *       和旧格式文件的一次性读取。</li>
+ * </ul>
+ * <p>{@link #exportFlat} 把所有层合并回一个扁平段，因此落盘后的文件永远只有一层。</p>
  */
 final class RustFingerprintIndex extends FingerprintPostings {
     private static final Bindings NATIVE = load();
     private final Arena owner = Arena.ofAuto();
+    /** 只被清理回调与 {@link #releaseNow()} 捕获，保证原生句柄只释放一次。 */
+    private final AtomicBoolean released = new AtomicBoolean();
     private final MemorySegment handle;
-    private final MemorySegment slots;
-    private final MemorySegment values;
     private final RustFingerprintIndex base;
-    private final int capacity;
     private final int size;
     private final long count;
     private final long nativeBytes;
@@ -139,10 +148,9 @@ final class RustFingerprintIndex extends FingerprintPostings {
         if (created.address() == 0) {
             throw new OutOfMemoryError("Rust 声纹索引分配失败");
         }
-        boolean initialized = false;
-        boolean cleanupRegistered = false;
+        boolean registered = false;
         try {
-            capacity = Math.toIntExact((long) NATIVE.capacity.invokeExact(created));
+            int capacity = Math.toIntExact((long) NATIVE.capacity.invokeExact(created));
             MemorySegment rawSlots = (MemorySegment) NATIVE.slots.invokeExact(created);
             MemorySegment rawValues = (MemorySegment) NATIVE.values.invokeExact(created);
             MemorySegment writableSlots = rawSlots.reinterpret(capacity * 16L);
@@ -155,17 +163,112 @@ final class RustFingerprintIndex extends FingerprintPostings {
             size = Math.toIntExact((long) NATIVE.size.invokeExact(created));
             count = (long) NATIVE.count.invokeExact(created);
             nativeBytes = (long) NATIVE.bytes.invokeExact(created);
-            handle = created.reinterpret(0, owner, RustFingerprintIndex::release);
-            cleanupRegistered = true;
-            slots = rawSlots.reinterpret(capacity * 16L, owner, null).asReadOnly();
-            values = rawValues.reinterpret(ownCount * 8L, owner, null).asReadOnly();
-            initialized = true;
+            handle = register(created);
+            registered = true;
         } catch (Throwable error) {
             throw failed(error);
         } finally {
-            if (!initialized && !cleanupRegistered) {
+            if (!registered) {
                 release(created);
             }
+        }
+    }
+
+    /** 只读映射 {@code file} 中 {@code [offset, offset + length)} 的扁平索引段。 */
+    static RustFingerprintIndex open(Path file, long offset, long length) throws IOException {
+        return new RustFingerprintIndex(file, offset, length);
+    }
+
+    private RustFingerprintIndex(Path file, long offset, long length) throws IOException {
+        this.base = null;
+        MemorySegment created;
+        try (Arena request = Arena.ofConfined()) {
+            MemorySegment path = nativePath(request, file);
+            created = (MemorySegment) NATIVE.open.invokeExact(path, path.byteSize(), offset, length);
+        } catch (Throwable error) {
+            throw failed(error);
+        }
+        if (created.address() == 0) {
+            throw new IOException("persistent index section is missing or damaged");
+        }
+        boolean registered = false;
+        try {
+            size = Math.toIntExact((long) NATIVE.size.invokeExact(created));
+            count = (long) NATIVE.count.invokeExact(created);
+            nativeBytes = (long) NATIVE.bytes.invokeExact(created);
+            handle = register(created);
+            registered = true;
+        } catch (Throwable error) {
+            throw failed(error);
+        } finally {
+            if (!registered) {
+                release(created);
+            }
+        }
+    }
+
+    private MemorySegment register(MemorySegment created) {
+        AtomicBoolean guard = released;
+        // 回调不能捕获 this，否则自动 Arena 永远不会被回收。
+        return created.reinterpret(0, owner, segment -> {
+            if (guard.compareAndSet(false, true)) {
+                release(segment);
+            }
+        });
+    }
+
+    private static MemorySegment nativePath(Arena arena, Path file) {
+        byte[] bytes = file.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8);
+        MemorySegment path = arena.allocate(bytes.length);
+        MemorySegment.copy(bytes, 0, path, JAVA_BYTE, 0, bytes.length);
+        return path;
+    }
+
+    /**
+     * 立刻释放本层及其所有基础层的原生内存，不等垃圾回收。
+     *
+     * <p>只能在确认没有任何线程还会使用这些层之后调用（旧格式文件读入并转换完成、
+     * 尚未对外发布时）；调用后再使用这些对象是释放后使用。</p>
+     */
+    void releaseNow() {
+        for (RustFingerprintIndex layer = this; layer != null; layer = layer.base) {
+            if (layer.released.compareAndSet(false, true)) {
+                release(layer.handle);
+            }
+        }
+    }
+
+    /**
+     * 把所有层合并成一个按 hash 排序的扁平段，追加到 {@code file} 末尾（对齐后）。
+     * {@code live} 非空时只保留其中曲目的 posting，posting 全部失效的 hash 整条丢弃。
+     * 合并在原生侧流式完成，额外内存只与增量层大小有关。
+     *
+     * @return {@code [段偏移, 段长度, hash 数, posting 数]}
+     */
+    long[] exportFlat(Path file, BitSet live) throws IOException {
+        try (Arena request = Arena.ofConfined()) {
+            MemorySegment path = nativePath(request, file);
+            MemorySegment words = MemorySegment.NULL;
+            long wordCount = 0;
+            if (live != null) {
+                long[] bits = live.toLongArray();
+                wordCount = bits.length;
+                words = request.allocate(Math.max(8L, bits.length * 8L), 8);
+                MemorySegment.copy(bits, 0, words, JAVA_LONG, 0, bits.length);
+            }
+            MemorySegment output = request.allocate(32, 8);
+            int status = (int) NATIVE.export.invokeExact(
+                    handle, path, path.byteSize(), words, wordCount, output);
+            if (status != 0) {
+                throw new IOException("failed to write persistent index section");
+            }
+            return output.toArray(JAVA_LONG);
+        } catch (IOException error) {
+            throw error;
+        } catch (Throwable error) {
+            throw failed(error);
+        } finally {
+            Reference.reachabilityFence(this);
         }
     }
 
@@ -208,75 +311,6 @@ final class RustFingerprintIndex extends FingerprintPostings {
         return nativeBytes;
     }
 
-    /**
-     * 按原生层写入持久化流。基础层和增量层分开保存，不在 Java 堆中合并 posting。
-     */
-    void writeLayers(DataOutputStream output) throws IOException {
-        writeLayers(output, null);
-    }
-
-    void writeLayers(DataOutputStream output, IntPredicate live) throws IOException {
-        output.writeInt(layerCount());
-        writeLayer(output, live);
-    }
-
-    private int layerCount() {
-        int layers = 1;
-        for (RustFingerprintIndex current = base; current != null; current = current.base) {
-            layers++;
-        }
-        return layers;
-    }
-
-    private void writeLayer(DataOutputStream output, IntPredicate live) throws IOException {
-        if (base != null) {
-            base.writeLayer(output, live);
-        }
-        int ownEntries = 0;
-        for (int slot = 0; slot < capacity; slot++) {
-            int length = slots.get(JAVA_INT, slot * 16L + 12);
-            if (length != 0 && liveCount(
-                    Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8)),
-                    length, live) > 0) {
-                ownEntries++;
-            }
-        }
-        output.writeInt(ownEntries);
-        for (int slot = 0; slot < capacity; slot++) {
-            int length = slots.get(JAVA_INT, slot * 16L + 12);
-            if (length == 0) {
-                continue;
-            }
-            long hash = slots.get(JAVA_LONG, slot * 16L);
-            long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
-            int kept = liveCount(offset, length, live);
-            if (kept == 0) {
-                continue;
-            }
-            output.writeLong(hash);
-            output.writeInt(kept);
-            for (int i = 0; i < length; i++) {
-                long posting = values.get(JAVA_LONG, offset * 8L + i * 8L);
-                if (live == null || live.test((int) (posting >>> 32))) {
-                    output.writeLong(posting);
-                }
-            }
-        }
-    }
-
-    private int liveCount(long offset, int length, IntPredicate live) {
-        if (live == null) {
-            return length;
-        }
-        int kept = 0;
-        for (int i = 0; i < length; i++) {
-            if (live.test((int) (values.get(JAVA_LONG, offset * 8L + i * 8L) >>> 32))) {
-                kept++;
-            }
-        }
-        return kept;
-    }
-
     @Override
     long[] get(long hash) {
         long[] own = ownPostings(hash);
@@ -294,19 +328,11 @@ final class RustFingerprintIndex extends FingerprintPostings {
     }
 
     private long[] ownPostings(long hash) {
-        if (!owns(hash)) {
-            return null;
-        }
         try (Arena request = Arena.ofConfined()) {
             MemorySegment length = request.allocate(JAVA_LONG);
-            MemorySegment found = (MemorySegment) NATIVE.get.invokeExact(handle, hash, length);
+            MemorySegment found = (MemorySegment) NATIVE.own.invokeExact(handle, hash, length);
             long count = length.get(JAVA_LONG, 0);
-            if (found.address() == 0) {
-                return null;
-            }
-            long[] value = found.reinterpret(count * 8).toArray(JAVA_LONG);
-            // 原生 get 在增量层命中时只返回本层；基础层由 Java 侧继续拼接。
-            return value;
+            return found.address() == 0 ? null : found.reinterpret(count * 8).toArray(JAVA_LONG);
         } catch (Throwable error) {
             throw failed(error);
         } finally {
@@ -324,16 +350,20 @@ final class RustFingerprintIndex extends FingerprintPostings {
         return count;
     }
 
-    private boolean owns(long hash) {
-        int mask = capacity - 1;
-        int at = (int) nativeBucket(hash) & mask;
-        while (slots.get(JAVA_INT, at * 16L + 12) != 0) {
-            if (slots.get(JAVA_LONG, at * 16L) == hash) {
-                return true;
+    /** 所有层去重后的 hash（升序）。一次性取出全部键，仅供测试与离线核对遍历。 */
+    private long[] keys() {
+        try (Arena request = Arena.ofConfined()) {
+            MemorySegment output = request.allocate(Math.max(8L, size * 8L), 8);
+            long written = (long) NATIVE.keys.invokeExact(handle, output, (long) size);
+            if (written != size) {
+                throw new IllegalStateException("Rust 声纹索引目录遍历失败");
             }
-            at = (at + 1) & mask;
+            return output.asSlice(0, size * 8L).toArray(JAVA_LONG);
+        } catch (Throwable error) {
+            throw failed(error);
+        } finally {
+            Reference.reachabilityFence(this);
         }
-        return false;
     }
 
     @Override
@@ -346,35 +376,13 @@ final class RustFingerprintIndex extends FingerprintPostings {
 
             @Override
             public Iterator<Entry<Long, long[]>> iterator() {
+                long[] hashes = keys();
                 return new Iterator<>() {
-                    private final Iterator<Entry<Long, long[]>> previous =
-                            base == null ? Map.<Long, long[]>of().entrySet().iterator() : base.entrySet().iterator();
-                    private int nextSlot;
-                    private Entry<Long, long[]> next;
+                    private int next;
 
                     @Override
                     public boolean hasNext() {
-                        if (next != null) {
-                            return true;
-                        }
-                        while (nextSlot < capacity) {
-                            int slot = nextSlot++;
-                            int length = slots.get(JAVA_INT, slot * 16L + 12);
-                            if (length == 0) {
-                                continue;
-                            }
-                            long hash = slots.get(JAVA_LONG, slot * 16L);
-                            next = new SimpleImmutableEntry<>(hash, RustFingerprintIndex.this.get(hash));
-                            return true;
-                        }
-                        while (previous.hasNext()) {
-                            var entry = previous.next();
-                            if (!owns(entry.getKey())) {
-                                next = new SimpleImmutableEntry<>(entry.getKey(), get(entry.getKey()));
-                                return true;
-                            }
-                        }
-                        return false;
+                        return next < hashes.length;
                     }
 
                     @Override
@@ -382,9 +390,8 @@ final class RustFingerprintIndex extends FingerprintPostings {
                         if (!hasNext()) {
                             throw new NoSuchElementException();
                         }
-                        var result = next;
-                        next = null;
-                        return result;
+                        long hash = hashes[next++];
+                        return new SimpleImmutableEntry<>(hash, RustFingerprintIndex.this.get(hash));
                     }
                 };
             }
@@ -441,13 +448,14 @@ final class RustFingerprintIndex extends FingerprintPostings {
     }
 
     private static final class Bindings {
-        private final MethodHandle create, values, slots, capacity, size, count, bytes, seal, drop, get, find;
+        private final MethodHandle create, values, slots, capacity, size, count, bytes, seal, drop, find;
+        private final MethodHandle open, export, own, keys;
 
         private Bindings(SymbolLookup symbols) throws Throwable {
             var linker = Linker.nativeLinker();
             MethodHandle abi = linker.downcallHandle(symbols.findOrThrow("neko_index_abi"),
                     FunctionDescriptor.of(JAVA_INT));
-            if ((int) abi.invokeExact() != 1) {
+            if ((int) abi.invokeExact() != 2) {
                 throw new IllegalStateException("Rust 识曲 ABI 版本不匹配");
             }
             create = bind(symbols, "new", FunctionDescriptor.of(ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS));
@@ -459,7 +467,11 @@ final class RustFingerprintIndex extends FingerprintPostings {
             bytes = bind(symbols, "bytes", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
             seal = bind(symbols, "seal", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG));
             drop = bind(symbols, "drop", FunctionDescriptor.ofVoid(ADDRESS));
-            get = bind(symbols, "get", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+            open = bind(symbols, "open", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG));
+            export = bind(symbols, "export", FunctionDescriptor.of(
+                    JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+            own = bind(symbols, "own", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+            keys = bind(symbols, "keys", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
             find = bind(symbols, "find", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG,
                     JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_DOUBLE, ADDRESS));
         }

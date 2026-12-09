@@ -22,9 +22,9 @@ if [ ! -f "$JAR_PATH" ] || [ ! -r "$JAR_PATH" ]; then
     exit 1
 fi
 
-# 声纹倒排索引由 Rust 持有，占用的是堆外内存（5 万首曲库约 5~6 GiB）。
-# 按容器内存百分比设置堆上限会让“堆上限 + 堆外索引”超过 cgroup 限额，
-# 结果是容器被内核直接杀掉，而不是 JVM 先做 GC。因此堆用固定值，其余留给索引。
+# 堆用固定值而不是容器内存的百分比：经典声纹索引是只读映射的文件页（可被内核回收），
+# 增量构建与旧格式转换期间还会临时占用原生内存。按百分比设置会让“堆上限 + 原生内存”
+# 超过 cgroup 限额，结果是容器被内核直接杀掉，而不是 JVM 先做 GC。
 # 需要调整时设置 NEKO_JAVA_HEAP_MAX / NEKO_JAVA_HEAP_INITIAL（如 3g、768m）。
 JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-2g}"
 JAVA_HEAP_INITIAL="${NEKO_JAVA_HEAP_INITIAL:-512m}"

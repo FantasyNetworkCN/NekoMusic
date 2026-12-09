@@ -422,8 +422,7 @@ public final class MusicRecognitionService implements AutoCloseable {
             IndexSnapshot refreshed = new IndexSnapshot(
                     ready.index, ready.tonalIndex, ready.tracks, ready.tonalFingerprints,
                     catalogEntries, System.currentTimeMillis());
-            persistSnapshot(refreshed, true, "补写曲库声纹总索引失败: {}");
-            return refreshed;
+            return persistSnapshot(refreshed, true, "补写曲库声纹总索引失败: {}");
         }
 
         IndexSnapshot incrementalBase = currentIndex;
@@ -537,7 +536,7 @@ public final class MusicRecognitionService implements AutoCloseable {
         IndexSnapshot snapshot = new IndexSnapshot(
                 indexBuilder.build(), tonalBuilder.build(), Map.copyOf(indexedTracks),
                 Map.copyOf(tonalFingerprints), catalogEntries, System.currentTimeMillis());
-        persistSnapshot(snapshot, false, "持久化曲库声纹总索引失败，本次仍使用内存索引: {}");
+        snapshot = persistSnapshot(snapshot, false, "持久化曲库声纹总索引失败，本次仍使用内存索引: {}");
         logger.info("曲库声纹索引构建完成: indexedMusic={}, uniqueHashes={}, cacheHits={}, generated={}, failed={}, workers={}, elapsedMs={}",
                 snapshot.index.musicCount(), snapshot.index.uniqueHashCount(), cacheHits, generated, failed,
                 config.getMusicRecognitionIndexBuildThreads(),
@@ -693,7 +692,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                 indexBuilder.build(), tonalBuilder.build(), Map.copyOf(indexedTracks),
                 Map.copyOf(tonalFingerprints), catalogEntries, System.currentTimeMillis());
         if (indexedTracks.size() > base.tracks.size()) {
-            persistSnapshot(snapshot, false, "持久化增量曲库声纹总索引失败，本次仍使用内存索引: {}");
+            snapshot = persistSnapshot(snapshot, false, "持久化增量曲库声纹总索引失败，本次仍使用内存索引: {}");
         } else {
             // 新增曲目全部未能生成声纹：索引内容与旧索引一致，没必要为此重写 GB 级 NFI。
             logger.info("新增曲目均未生成有效声纹，沿用现有持久化索引文件");
@@ -732,14 +731,15 @@ public final class MusicRecognitionService implements AutoCloseable {
     }
 
     /** Persists the full index, ignoring storage failures so the in-memory snapshot stays usable. */
-    private void persistSnapshot(IndexSnapshot snapshot, boolean onlyIfMissing, String failureMessage) {
+    private IndexSnapshot persistSnapshot(IndexSnapshot snapshot, boolean onlyIfMissing, String failureMessage) {
         if (onlyIfMissing && fullIndexCache.exists()) {
-            return;
+            return snapshot;
         }
         try {
-            fullIndexCache.save(snapshot);
+            return fullIndexCache.save(snapshot);
         } catch (IOException e) {
             logger.warn(failureMessage, safeMessage(e));
+            return snapshot;
         }
     }
 
@@ -1059,8 +1059,17 @@ public final class MusicRecognitionService implements AutoCloseable {
     /** Persistent, directly loadable inverted index plus a catalog/audio validity manifest. */
     static final class FullIndexDiskCache {
         private static final int MAGIC = 0x4e464931; // NFI1
-        private static final int FORMAT_VERSION = 4;
+        /**
+         * v5：经典索引不再写进大端数据流，而是作为一个按 hash 排序的扁平段追加在文件末尾
+         * （按 {@link #EXACT_SECTION_ALIGNMENT} 对齐），由 Rust 只读映射。索引页是可回收的
+         * 文件页缓存，不再常驻匿名内存；落盘时所有增量层合并成一层。
+         */
+        private static final int FORMAT_VERSION = 5;
+        /** v4：经典索引按层内嵌在数据流里。只读取一次，随即转换成当前格式。 */
+        private static final int LAYERED_FORMAT_VERSION = 4;
         private static final int LEGACY_FORMAT_VERSION = 3;
+        /** 必须与原生库的 FLAT_ALIGNMENT 一致。 */
+        private static final long EXACT_SECTION_ALIGNMENT = 65_536L;
         private static final int MAX_EXACT_LAYERS = 16;
         private static final int MAX_TRACKS = 1_000_000;
         // Panako 的 34-bit 哈希在数万首曲库中会产生大量唯一键；
@@ -1105,7 +1114,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                 }
                 int formatVersion = input.readInt();
                 int algorithmVersion = input.readInt();
-                if (formatVersion != FORMAT_VERSION && formatVersion != LEGACY_FORMAT_VERSION
+                boolean flat = formatVersion == FORMAT_VERSION;
+                if (!flat && formatVersion != LAYERED_FORMAT_VERSION && formatVersion != LEGACY_FORMAT_VERSION
                         || algorithmVersion != AudioFingerprintEngine.ALGORITHM_VERSION) {
                     return Optional.empty();
                 }
@@ -1131,7 +1141,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                 }
 
                 RustFingerprintIndex exactIndex = null;
-                int exactLayers = formatVersion == LEGACY_FORMAT_VERSION
+                int exactLayers = flat ? 0
+                        : formatVersion == LEGACY_FORMAT_VERSION
                         ? 1
                         : readCount(input, MAX_EXACT_LAYERS, "exact layers");
                 for (int layer = 0; layer < exactLayers; layer++) {
@@ -1196,7 +1207,13 @@ public final class MusicRecognitionService implements AutoCloseable {
                     tonalFingerprints.put(musicId, new TonalFingerprintEngine.TonalFingerprint(
                             chroma, chords, pitches, frameCount, sampleCount));
                 }
-                if (input.read() != -1) {
+                if (flat) {
+                    // 数据流到此结束；其后是对齐的扁平段，一直到文件末尾。原生侧校验段头与长度。
+                    long sectionOffset = Math.ceilDiv(counted.position, EXACT_SECTION_ALIGNMENT)
+                            * EXACT_SECTION_ALIGNMENT;
+                    exactIndex = RustFingerprintIndex.open(
+                            file, sectionOffset, channel.size() - sectionOffset);
+                } else if (input.read() != -1) {
                     throw new IOException("persistent index contains trailing data");
                 }
                 AudioFingerprintEngine.Index index = exactIndex == null
@@ -1204,9 +1221,10 @@ public final class MusicRecognitionService implements AutoCloseable {
                         : AudioFingerprintEngine.Index.restore(exactIndex, indexedCount);
                 TonalFingerprintEngine.Index tonalIndex =
                         TonalFingerprintEngine.Index.restore(tonalPostings, indexedCount);
-                return Optional.of(new IndexSnapshot(
+                IndexSnapshot loaded = new IndexSnapshot(
                         index, tonalIndex, Map.copyOf(indexedTracks), Map.copyOf(tonalFingerprints),
-                        List.copyOf(storedCatalog), System.currentTimeMillis()));
+                        List.copyOf(storedCatalog), System.currentTimeMillis());
+                return Optional.of(flat ? loaded : convertToCurrentFormat(loaded, exactIndex));
             } catch (Exception e) {
                 logger.warn("读取持久化曲库声纹总索引失败，将从单曲缓存重建: file={} error={}",
                         file, safeMessage(e));
@@ -1275,13 +1293,44 @@ public final class MusicRecognitionService implements AutoCloseable {
             }
         }
 
-        void save(IndexSnapshot snapshot) throws IOException {
+        /**
+         * 旧格式文件只能整份读进原生堆内存。读完立刻改写成当前格式并换成映射索引，
+         * 然后马上归还那几 GiB 内存；转换失败时继续使用已读入的索引。
+         */
+        private IndexSnapshot convertToCurrentFormat(IndexSnapshot legacy, RustFingerprintIndex legacyExact) {
+            try {
+                IndexSnapshot converted = save(legacy);
+                if (converted.index != legacy.index && legacyExact != null) {
+                    // legacy 尚未发布给任何查询线程，这里是它唯一的引用。
+                    legacyExact.releaseNow();
+                }
+                logger.info("已将旧格式声纹总索引转换为内存映射格式: file={}", file);
+                return converted;
+            } catch (IOException e) {
+                logger.warn("旧格式声纹总索引转换失败，本次继续使用内存索引: file={} error={}",
+                        file, safeMessage(e));
+                return legacy;
+            }
+        }
+
+        /**
+         * 原子地写出整份索引。
+         *
+         * @return 经典索引已换成新文件映射的快照：所有增量层合并为一层，已删除曲目的 posting
+         *         被清除，原先占用原生堆的增量层随旧快照一起回收。写出成功但映射失败时返回原快照。
+         */
+        IndexSnapshot save(IndexSnapshot snapshot) throws IOException {
             Path parent = file.getParent();
             if (parent == null) {
                 throw new IOException("persistent index has no parent directory");
             }
             Files.createDirectories(parent);
+            if (!(snapshot.index.postingsView() instanceof RustFingerprintIndex exact)) {
+                throw new IOException("unexpected classic index implementation");
+            }
             Path temp = Files.createTempFile(parent, "library-", ".nfi.tmp");
+            BitSet liveIds = new BitSet();
+            long[] section;
             try {
                 try (DataOutputStream output = new DataOutputStream(
                         new BufferedOutputStream(Files.newOutputStream(temp)))) {
@@ -1298,37 +1347,10 @@ public final class MusicRecognitionService implements AutoCloseable {
                     for (int musicId : indexedIds) {
                         output.writeInt(musicId);
                     }
-                    BitSet liveIds = new BitSet();
+                    // 增量索引在内存里保留已删除曲目的旧 posting（查询时按曲目快照过滤）。
+                    // 落盘时必须清掉：文件里的 posting 只能引用上面写出的 indexedIds。
                     indexedIds.forEach(liveIds::set);
                     IntPredicate live = musicId -> musicId > 0 && liveIds.get(musicId);
-
-                    Map<Long, long[]> postings = snapshot.index.postingsView();
-                    if (postings instanceof RustFingerprintIndex nativeIndex) {
-                        nativeIndex.writeLayers(output, live);
-                    } else {
-                        int hashes = 0;
-                        for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
-                            if (Arrays.stream(entry.getValue())
-                                    .anyMatch(posting -> live.test((int) (posting >>> 32)))) {
-                                hashes++;
-                            }
-                        }
-                        output.writeInt(1);
-                        output.writeInt(hashes);
-                        for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
-                            long[] values = Arrays.stream(entry.getValue())
-                                    .filter(posting -> live.test((int) (posting >>> 32)))
-                                    .toArray();
-                            if (values.length == 0) {
-                                continue;
-                            }
-                            output.writeLong(entry.getKey());
-                            output.writeInt(values.length);
-                            for (long posting : values) {
-                                output.writeLong(posting);
-                            }
-                        }
-                    }
 
                     snapshot.tonalIndex.writeTo(output, live);
 
@@ -1345,9 +1367,22 @@ public final class MusicRecognitionService implements AutoCloseable {
                         output.write(fingerprint.pitches(), 0, fingerprint.frameCount());
                     }
                 }
+                // 经典索引由原生侧流式归并成扁平段，追加在数据流之后。
+                section = exact.exportFlat(temp, liveIds);
                 moveAtomically(temp, file);
             } finally {
                 Files.deleteIfExists(temp);
+            }
+            try {
+                RustFingerprintIndex mapped = RustFingerprintIndex.open(file, section[0], section[1]);
+                return new IndexSnapshot(
+                        AudioFingerprintEngine.Index.restore(mapped, snapshot.tracks.size()),
+                        snapshot.tonalIndex, snapshot.tracks, snapshot.tonalFingerprints,
+                        snapshot.catalogEntries, snapshot.builtAtMillis);
+            } catch (IOException e) {
+                logger.warn("声纹总索引已写出但映射失败，本次继续使用内存索引: file={} error={}",
+                        file, safeMessage(e));
+                return snapshot;
             }
         }
 

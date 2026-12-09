@@ -282,6 +282,127 @@ class MusicRecognitionPersistenceTest {
     }
 
     @Test
+    void everySaveFlattensLayersSoAnyNumberOfIncrementsSurvivesRestart() throws Exception {
+        for (boolean adoptSavedSnapshot : new boolean[]{true, false}) {
+            Map<Integer, MusicRecognitionService.Track> tracks = new java.util.LinkedHashMap<>();
+            List<MusicRecognitionService.CatalogEntry> catalog = new ArrayList<>();
+            MusicRecognitionService.FullIndexDiskCache cache = new MusicRecognitionService.FullIndexDiskCache(
+                    tempDirectory.resolve("layers-" + adoptSavedSnapshot + ".nfi"));
+            AudioFingerprintEngine.Index index = null;
+            // 旧的分层格式最多 16 层；这里做 24 次增量。
+            for (int id = 1; id <= 25; id++) {
+                MusicRecognitionService.Track track = track(id, "Track " + id);
+                tracks.put(id, track);
+                catalog.add(entry(track, id + ".mp3", id, id));
+                AudioFingerprintEngine.Fingerprint fingerprint = fingerprint(
+                        landmark(77, id), landmark(1000 * id, 100), landmark(1000 * id + 5, 300),
+                        landmark(1000 * id + 9, 500));
+                if (index == null) {
+                    index = AudioFingerprintEngine.Index.build(Map.of(id, fingerprint));
+                } else {
+                    AudioFingerprintEngine.Index.Builder builder = AudioFingerprintEngine.Index.builder(index);
+                    builder.add(id, fingerprint);
+                    index = builder.build();
+                }
+                if (adoptSavedSnapshot) {
+                    // 服务每次落盘后改用返回的快照：经典索引只剩一个映射层。
+                    index = cache.save(new MusicRecognitionService.IndexSnapshot(
+                            index, Map.copyOf(tracks), List.copyOf(catalog), System.currentTimeMillis())).index();
+                }
+            }
+            MusicRecognitionService.IndexSnapshot saved = cache.save(new MusicRecognitionService.IndexSnapshot(
+                    index, Map.copyOf(tracks), List.copyOf(catalog), System.currentTimeMillis()));
+            MusicRecognitionService.IndexSnapshot restored = cache.load(catalog)
+                    .orElseThrow(() -> new AssertionError("多次增量后的索引必须能在重启时加载"));
+
+            for (MusicRecognitionService.IndexSnapshot snapshot : List.of(saved, restored)) {
+                assertEquals(76, snapshot.index().uniqueHashCount());
+                long[] shared = snapshot.index().postingsView().get(77L);
+                assertEquals(25, shared.length, "同一 hash 在各层的 posting 必须合并且不重复");
+                for (int id = 1; id <= 25; id++) {
+                    assertEquals(((long) id << 32) | id, shared[id - 1], "合并后保持旧到新的层序");
+                }
+                for (int id : new int[]{1, 2, 16, 17, 25}) {
+                    assertEquals(id, snapshot.index().findBest(fingerprint(
+                            landmark(1000 * id, 101), landmark(1000 * id + 5, 301),
+                            landmark(1000 * id + 9, 501)), 3, 0.1).orElseThrow().musicId());
+                }
+            }
+        }
+    }
+
+    @Test
+    void convertsLayeredFormatToMappedFormatOnFirstLoad() throws Exception {
+        MusicRecognitionService.Track track = track(1, "First");
+        MusicRecognitionService.CatalogEntry entry = entry(track, "1.mp3", 101L, 1_000L);
+        Path file = tempDirectory.resolve("library.nfi");
+        try (DataOutputStream output = new DataOutputStream(
+                new BufferedOutputStream(Files.newOutputStream(file)))) {
+            output.writeInt(0x4e464931);
+            output.writeInt(4);
+            output.writeInt(AudioFingerprintEngine.ALGORITHM_VERSION);
+            output.writeInt(1);
+            writeCatalogEntry(output, entry);
+            output.writeInt(1);
+            output.writeInt(1);
+            output.writeInt(2);
+            output.writeInt(2);
+            output.writeLong(123L);
+            output.writeInt(1);
+            output.writeLong(((long) 1 << 32) | 10);
+            output.writeLong(456L);
+            output.writeInt(1);
+            output.writeLong(((long) 1 << 32) | 30);
+            output.writeInt(1);
+            output.writeLong(123L);
+            output.writeInt(1);
+            output.writeLong(((long) 1 << 32) | 50);
+            output.writeInt(0);
+            output.writeInt(0);
+        }
+
+        MusicRecognitionService.FullIndexDiskCache cache = cache();
+        MusicRecognitionService.IndexSnapshot converted = cache.load(List.of(entry)).orElseThrow();
+        assertEquals(5, java.nio.ByteBuffer.wrap(Files.readAllBytes(file)).getInt(4),
+                "旧格式文件读入后应立即改写为当前格式");
+        MusicRecognitionService.IndexSnapshot reloaded = cache.load(List.of(entry)).orElseThrow();
+        for (MusicRecognitionService.IndexSnapshot snapshot : List.of(converted, reloaded)) {
+            assertEquals(2, snapshot.index().uniqueHashCount());
+            org.junit.jupiter.api.Assertions.assertArrayEquals(
+                    new long[]{((long) 1 << 32) | 10, ((long) 1 << 32) | 50},
+                    snapshot.index().postingsView().get(123L));
+            org.junit.jupiter.api.Assertions.assertArrayEquals(
+                    new long[]{((long) 1 << 32) | 30}, snapshot.index().postingsView().get(456L));
+            assertEquals(2, snapshot.index().postingsView().entrySet().size());
+        }
+    }
+
+    @Test
+    void rejectsTruncatedOrDamagedMappedSection() throws Exception {
+        MusicRecognitionService.Track track = track(1, "First");
+        List<MusicRecognitionService.CatalogEntry> catalog = List.of(entry(track, "1.mp3", 101L, 1_000L));
+        MusicRecognitionService.FullIndexDiskCache cache = cache();
+        cache.save(new MusicRecognitionService.IndexSnapshot(
+                AudioFingerprintEngine.Index.build(Map.of(1, fingerprint(landmark(100, 10), landmark(200, 20)))),
+                Map.of(1, track), catalog, System.currentTimeMillis()));
+        Path file = tempDirectory.resolve("library.nfi");
+        byte[] intact = Files.readAllBytes(file);
+        assertTrue(intact.length > 65_536, "扁平段应对齐追加在数据流之后");
+        assertTrue(cache.load(catalog).isPresent());
+
+        Files.write(file, java.util.Arrays.copyOf(intact, intact.length - 8));
+        assertFalse(cache.load(catalog).isPresent(), "截断的映射段必须被拒绝");
+        Files.write(file, java.util.Arrays.copyOf(intact, 65_536));
+        assertFalse(cache.load(catalog).isPresent(), "缺少映射段必须被拒绝");
+        byte[] damaged = intact.clone();
+        damaged[65_536] ^= 1;
+        Files.write(file, damaged);
+        assertFalse(cache.load(catalog).isPresent(), "段头损坏必须被拒绝");
+        Files.write(file, intact);
+        assertTrue(cache.load(catalog).isPresent());
+    }
+
+    @Test
     void rejectsPersistedIndexWhenAudioManifestChanges() throws Exception {
         MusicRecognitionService.Track track = track(1, "First");
         List<MusicRecognitionService.CatalogEntry> original = List.of(entry(track, "1.mp3", 101L, 1_000L));
