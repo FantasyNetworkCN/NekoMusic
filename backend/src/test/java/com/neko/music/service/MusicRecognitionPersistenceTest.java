@@ -186,6 +186,102 @@ class MusicRecognitionPersistenceTest {
     }
 
     @Test
+    void incrementalIndexWithDeletedTrackSurvivesRestart() throws Exception {
+        MusicRecognitionService.Track first = track(1, "First");
+        MusicRecognitionService.Track third = track(3, "Third");
+        TonalFingerprintEngine.TonalFingerprint firstTonal = tonalFingerprint(24);
+        TonalFingerprintEngine.TonalFingerprint secondTonal = tonalFingerprint(30);
+        TonalFingerprintEngine.TonalFingerprint thirdTonal = tonalFingerprint(36);
+
+        AudioFingerprintEngine.Index base = AudioFingerprintEngine.Index.build(Map.of(
+                1, fingerprint(landmark(100, 10), landmark(200, 210), landmark(300, 410)),
+                2, fingerprint(landmark(100, 15), landmark(400, 215), landmark(500, 415), landmark(600, 615))));
+        TonalFingerprintEngine.Index.Builder baseTonal = TonalFingerprintEngine.Index.builder();
+        baseTonal.add(1, firstTonal);
+        baseTonal.add(2, secondTonal);
+
+        // 与服务的低内存增量一致：曲目 2 被删除但旧 posting 仍留在内存索引里，曲目 3 追加为新层。
+        AudioFingerprintEngine.Index.Builder exactBuilder = AudioFingerprintEngine.Index.builder(base);
+        exactBuilder.add(3, fingerprint(landmark(100, 20), landmark(700, 220), landmark(800, 420)));
+        TonalFingerprintEngine.Index.Builder tonalBuilder =
+                TonalFingerprintEngine.Index.builder(baseTonal.build());
+        tonalBuilder.add(3, thirdTonal);
+        List<MusicRecognitionService.CatalogEntry> catalog = List.of(
+                entry(first, "1.mp3", 101L, 1_000L), entry(third, "3.mp3", 303L, 3_000L));
+        MusicRecognitionService.IndexSnapshot snapshot = new MusicRecognitionService.IndexSnapshot(
+                exactBuilder.build(), tonalBuilder.build(), Map.of(1, first, 3, third),
+                Map.of(1, firstTonal, 3, thirdTonal), catalog, System.currentTimeMillis());
+        assertEquals(8, snapshot.index().uniqueHashCount(), "内存索引仍保留已删除曲目的 hash");
+
+        MusicRecognitionService.FullIndexDiskCache cache = cache();
+        cache.save(snapshot);
+        MusicRecognitionService.IndexSnapshot restored = cache.load(catalog)
+                .orElseThrow(() -> new AssertionError("带删除项的增量索引落盘后必须能在重启时加载"));
+
+        assertEquals(5, restored.index().uniqueHashCount(), "只属于已删除曲目的 hash 应在落盘时清除");
+        assertEquals(null, restored.index().postingsView().get(400L));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new long[]{((long) 1 << 32) | 10, ((long) 3 << 32) | 20},
+                restored.index().postingsView().get(100L), "共享 hash 只保留在库曲目的 posting");
+        TonalFingerprintEngine.Index.Builder expectedTonal = TonalFingerprintEngine.Index.builder();
+        expectedTonal.add(1, firstTonal);
+        expectedTonal.add(3, thirdTonal);
+        TonalFingerprintEngine.Index expected = expectedTonal.build();
+        assertEquals(expected.postingCount(), restored.tonalIndex().postingCount());
+        assertEquals(expected.uniqueHashCount(), restored.tonalIndex().uniqueHashCount());
+        assertEquals(3, restored.index().findBest(
+                fingerprint(landmark(100, 21), landmark(700, 221), landmark(800, 421)), 3, 0.1)
+                .orElseThrow().musicId());
+    }
+
+    @Test
+    void loadsIndexWrittenWithStalePostingsOfDeletedTracks() throws Exception {
+        // 修复前的版本会把已删除曲目（这里是 2）的 posting 原样写进文件。
+        MusicRecognitionService.Track track = track(1, "First");
+        MusicRecognitionService.CatalogEntry entry = entry(track, "1.mp3", 101L, 1_000L);
+        Path file = tempDirectory.resolve("library.nfi");
+        try (DataOutputStream output = new DataOutputStream(
+                new BufferedOutputStream(Files.newOutputStream(file)))) {
+            output.writeInt(0x4e464931);
+            output.writeInt(3);
+            output.writeInt(AudioFingerprintEngine.ALGORITHM_VERSION);
+            output.writeInt(1);
+            writeCatalogEntry(output, entry);
+            output.writeInt(1);
+            output.writeInt(1);
+            output.writeInt(2);
+            output.writeLong(123L);
+            output.writeInt(2);
+            output.writeLong(((long) 1 << 32) | 10);
+            output.writeLong(((long) 2 << 32) | 20);
+            output.writeLong(456L);
+            output.writeInt(1);
+            output.writeLong(((long) 2 << 32) | 30);
+            output.writeInt(2);
+            output.writeLong(9L);
+            output.writeInt(1);
+            output.writeLong(((long) 2 << 32) | 5);
+            output.writeLong(10L);
+            output.writeInt(2);
+            output.writeLong(((long) 2 << 32) | 6);
+            output.writeLong(((long) 1 << 32) | 7);
+            output.writeInt(0);
+        }
+
+        MusicRecognitionService.FullIndexDiskCache cache = cache();
+        MusicRecognitionService.IndexSnapshot loaded = cache.load(List.of(entry))
+                .orElseThrow(() -> new AssertionError("含陈旧 posting 的旧索引不应整份作废"));
+        assertEquals(1, loaded.tonalIndex().uniqueHashCount(), "和声陈旧 posting 在加载时丢弃");
+        assertEquals(1L, loaded.tonalIndex().postingCount());
+
+        cache.save(loaded);
+        MusicRecognitionService.IndexSnapshot rewritten = cache.load(List.of(entry)).orElseThrow();
+        assertEquals(1, rewritten.index().uniqueHashCount(), "重新落盘后经典索引也不再含陈旧 posting");
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new long[]{((long) 1 << 32) | 10}, rewritten.index().postingsView().get(123L));
+    }
+
+    @Test
     void rejectsPersistedIndexWhenAudioManifestChanges() throws Exception {
         MusicRecognitionService.Track track = track(1, "First");
         List<MusicRecognitionService.CatalogEntry> original = List.of(entry(track, "1.mp3", 101L, 1_000L));

@@ -16,12 +16,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractSet;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -57,11 +59,20 @@ final class RustFingerprintIndex extends FingerprintPostings {
         });
     }
 
-    /** 从持久化流直接写入原生区域，不在堆里重建全量 Map 与 posting 数组。 */
+    /**
+     * 从持久化流直接写入原生区域，不在堆里重建全量 Map 与 posting 数组。
+     *
+     * <p>低内存增量索引会保留已删除曲目的旧 posting，旧版本落盘时也原样写出。
+     * 这些 posting 在查询阶段由曲目快照过滤，因此加载时只计数告警，不再让整份
+     * GB 级索引作废；musicId 非正数仍视为文件损坏。</p>
+     */
     static RustFingerprintIndex read(DataInputStream input, int hashes, long postings, Set<Integer> musicIds)
             throws IOException {
+        BitSet known = new BitSet();
+        musicIds.forEach(known::set);
+        long[] stale = new long[1];
         try {
-            return new RustFingerprintIndex(hashes, postings, null, (slots, values, capacity) -> {
+            RustFingerprintIndex index = new RustFingerprintIndex(hashes, postings, null, (slots, values, capacity) -> {
                 long offset = 0;
                 for (int i = 0; i < hashes; i++) {
                     long hash = input.readLong();
@@ -72,8 +83,12 @@ final class RustFingerprintIndex extends FingerprintPostings {
                     insert(slots, capacity, hash, offset, length);
                     for (int j = 0; j < length; j++) {
                         long posting = input.readLong();
-                        if (!musicIds.contains((int) (posting >>> 32))) {
-                            throw new IOException("posting references unknown music id");
+                        int musicId = (int) (posting >>> 32);
+                        if (musicId <= 0) {
+                            throw new IOException("posting references invalid music id");
+                        }
+                        if (!known.get(musicId)) {
+                            stale[0]++;
                         }
                         values.set(JAVA_LONG, (offset + j) * 8, posting);
                     }
@@ -83,6 +98,11 @@ final class RustFingerprintIndex extends FingerprintPostings {
                     throw new IOException("invalid total posting count");
                 }
             });
+            if (stale[0] > 0) {
+                LoggerFactory.getLogger(RustFingerprintIndex.class).warn(
+                        "持久化声纹索引含 {} 条已删除曲目的陈旧 posting，查询时忽略，下次落盘时清除", stale[0]);
+            }
+            return index;
         } catch (RuntimeException error) {
             if (error.getCause() instanceof IOException io) {
                 throw io;
@@ -207,20 +227,68 @@ final class RustFingerprintIndex extends FingerprintPostings {
 
     /**
      * 直接将完整索引写入持久化流，不把 posting 复制成 Java 数组。
-     * 写入顺序与 {@link #entrySet()} 一致：先写基础层，再用覆盖层排除被覆盖的 key。
+     * 遍历顺序与 {@link #entrySet()} 一致：先基础层，再用覆盖层排除被覆盖的 key。
+     *
+     * <p>{@code live} 非空时只写出仍在曲库中的曲目 posting，posting 全部失效的 hash
+     * 整条丢弃。哈希数量必须先于条目写出，所以先扫描一遍计数，再扫描一遍写出；
+     * 两遍都只读原生内存，不额外分配。</p>
      */
-    void writeTo(DataOutputStream output) throws IOException {
-        output.writeInt(size);
-        writeEntries(output, List.of());
+    void writeTo(DataOutputStream output, IntPredicate live) throws IOException {
+        if (live == null) {
+            output.writeInt(size);
+            forEachEntry(List.of(), (hash, owner, offset, length) -> {
+                output.writeLong(hash);
+                output.writeInt(length);
+                for (int i = 0; i < length; i++) {
+                    output.writeLong(owner.values.get(JAVA_LONG, (offset + i) * 8L));
+                }
+            });
+            return;
+        }
+        int[] hashes = new int[1];
+        forEachEntry(List.of(), (hash, owner, offset, length) -> {
+            if (owner.liveCount(offset, length, live) > 0) {
+                hashes[0]++;
+            }
+        });
+        output.writeInt(hashes[0]);
+        forEachEntry(List.of(), (hash, owner, offset, length) -> {
+            int kept = owner.liveCount(offset, length, live);
+            if (kept == 0) {
+                return;
+            }
+            output.writeLong(hash);
+            output.writeInt(kept);
+            for (int i = 0; i < length; i++) {
+                long posting = owner.values.get(JAVA_LONG, (offset + i) * 8L);
+                if (live.test((int) (posting >>> 32))) {
+                    output.writeLong(posting);
+                }
+            }
+        });
     }
 
-    private void writeEntries(DataOutputStream output, List<RustFingerprintIndex> owners)
-            throws IOException {
+    private int liveCount(long offset, int length, IntPredicate live) {
+        int kept = 0;
+        for (int i = 0; i < length; i++) {
+            if (live.test((int) (values.get(JAVA_LONG, (offset + i) * 8L) >>> 32))) {
+                kept++;
+            }
+        }
+        return kept;
+    }
+
+    @FunctionalInterface
+    private interface EntryVisitor {
+        void visit(long hash, RustFingerprintIndex owner, long offset, int length) throws IOException;
+    }
+
+    private void forEachEntry(List<RustFingerprintIndex> owners, EntryVisitor visitor) throws IOException {
         if (base != null) {
             List<RustFingerprintIndex> inherited = new ArrayList<>(owners.size() + 1);
             inherited.addAll(owners);
             inherited.add(this);
-            base.writeEntries(output, inherited);
+            base.forEachEntry(inherited, visitor);
         }
         for (int slot = 0; slot < capacity; slot++) {
             int length = slots.get(JAVA_INT, slot * 16L + 12);
@@ -238,12 +306,7 @@ final class RustFingerprintIndex extends FingerprintPostings {
             if (overridden) {
                 continue;
             }
-            long offset = Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8));
-            output.writeLong(hash);
-            output.writeInt(length);
-            for (int i = 0; i < length; i++) {
-                output.writeLong(values.get(JAVA_LONG, offset * 8L + i * 8L));
-            }
+            visitor.visit(hash, this, Integer.toUnsignedLong(slots.get(JAVA_INT, slot * 16L + 8)), length);
         }
     }
 

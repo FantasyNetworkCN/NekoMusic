@@ -28,6 +28,8 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,6 +51,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntPredicate;
 
 /**
  * Builds and queries the self-hosted music library's acoustic fingerprint index.
@@ -1132,6 +1135,8 @@ public final class MusicRecognitionService implements AutoCloseable {
                 Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new HashMap<>();
                 int tonalHashCount = readCount(input, MAX_TONAL_HASHES, "tonal hashes");
                 long totalTonalPostings = 0L;
+                long staleTonalPostings = 0L;
+                Set<Long> seenTonalHashes = new HashSet<>();
                 for (int i = 0; i < tonalHashCount; i++) {
                     long hash = input.readLong();
                     int postingCount = readCount(input, MAX_TONAL_POSTINGS_PER_HASH, "tonal postings");
@@ -1139,18 +1144,29 @@ public final class MusicRecognitionService implements AutoCloseable {
                         throw new IOException("invalid total tonal posting count");
                     }
                     long[] values = new long[postingCount];
+                    int kept = 0;
                     for (int j = 0; j < postingCount; j++) {
                         long posting = input.readLong();
                         int musicId = (int) (posting >>> 32);
-                        if (!indexedIds.contains(musicId)) {
-                            throw new IOException("tonal posting references unknown music id: " + musicId);
+                        if (musicId <= 0) {
+                            throw new IOException("tonal posting references invalid music id: " + musicId);
                         }
-                        values[j] = posting;
+                        // 旧版本落盘时会带上已删除曲目的 posting；直接丢弃，不让整份索引作废。
+                        if (indexedIds.contains(musicId)) {
+                            values[kept++] = posting;
+                        }
                     }
-                    if (tonalPostings.put(hash, values) != null) {
+                    staleTonalPostings += postingCount - kept;
+                    totalTonalPostings += postingCount;
+                    if (!seenTonalHashes.add(hash)) {
                         throw new IOException("duplicate tonal hash in persistent index");
                     }
-                    totalTonalPostings += postingCount;
+                    if (kept > 0) {
+                        tonalPostings.put(hash, kept == postingCount ? values : Arrays.copyOf(values, kept));
+                    }
+                }
+                if (staleTonalPostings > 0) {
+                    logger.warn("持久化和声索引含 {} 条已删除曲目的陈旧 posting，已在加载时丢弃", staleTonalPostings);
                 }
                 int tonalTrackCount = readCount(input, MAX_TRACKS, "tonal tracks");
                 for (int i = 0; i < tonalTrackCount; i++) {
@@ -1270,9 +1286,15 @@ public final class MusicRecognitionService implements AutoCloseable {
                         output.writeInt(musicId);
                     }
 
+                    // 增量索引在内存里保留已删除曲目的旧 posting（查询时按曲目快照过滤）。
+                    // 落盘时必须清掉：文件里的 posting 只能引用上面写出的 indexedIds。
+                    BitSet liveIds = new BitSet();
+                    indexedIds.forEach(liveIds::set);
+                    IntPredicate live = musicId -> musicId > 0 && liveIds.get(musicId);
+
                     Map<Long, long[]> postings = snapshot.index.postingsView();
                     if (postings instanceof RustFingerprintIndex nativeIndex) {
-                        nativeIndex.writeTo(output);
+                        nativeIndex.writeTo(output, live);
                     } else {
                         output.writeInt(postings.size());
                         for (Map.Entry<Long, long[]> entry : postings.entrySet()) {
@@ -1284,15 +1306,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                         }
                     }
 
-                    Map<Long, long[]> tonalPostings = snapshot.tonalIndex.postingsView();
-                    output.writeInt(tonalPostings.size());
-                    for (Map.Entry<Long, long[]> entry : tonalPostings.entrySet()) {
-                        output.writeLong(entry.getKey());
-                        output.writeInt(entry.getValue().length);
-                        for (long posting : entry.getValue()) {
-                            output.writeLong(posting);
-                        }
-                    }
+                    snapshot.tonalIndex.writeTo(output, live);
 
                     List<Integer> tonalIds = snapshot.tonalFingerprints.keySet().stream().sorted().toList();
                     output.writeInt(tonalIds.size());

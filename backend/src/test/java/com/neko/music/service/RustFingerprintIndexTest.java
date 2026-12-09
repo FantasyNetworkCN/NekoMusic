@@ -125,7 +125,7 @@ class RustFingerprintIndexTest {
                 output.writeLong(posting(1, 100));
                 output.writeLong(duplicate ? 9 : 10);
                 output.writeInt(1);
-                output.writeLong(posting(duplicate ? 1 : 999, 200));
+                output.writeLong(posting(duplicate ? 1 : 0, 200));
             }
             assertThrows(IOException.class, () -> RustFingerprintIndex.read(
                     new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())),
@@ -134,6 +134,38 @@ class RustFingerprintIndexTest {
         assertThrows(IOException.class, () -> RustFingerprintIndex.read(
                 new DataInputStream(new ByteArrayInputStream(new byte[0])),
                 1, 1, java.util.Set.of(1)));
+    }
+
+    @Test
+    void keepsStalePostingsOfDeletedTracksAndPurgesThemWhenWritten() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (DataOutputStream output = new DataOutputStream(bytes)) {
+            output.writeLong(9);
+            output.writeInt(2);
+            output.writeLong(posting(1, 100));
+            output.writeLong(posting(999, 150));
+            output.writeLong(10);
+            output.writeInt(1);
+            output.writeLong(posting(999, 200));
+        }
+        // 999 已不在曲库：加载不能让整份索引作废，查询由曲目快照过滤。
+        RustFingerprintIndex index = RustFingerprintIndex.read(
+                new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())),
+                2, 3, java.util.Set.of(1));
+        assertEquals(2, index.size());
+
+        ByteArrayOutputStream unfiltered = new ByteArrayOutputStream();
+        index.writeTo(new DataOutputStream(unfiltered), null);
+        assertEquals(4 + bytes.size(), unfiltered.size());
+
+        ByteArrayOutputStream purged = new ByteArrayOutputStream();
+        index.writeTo(new DataOutputStream(purged), musicId -> musicId == 1);
+        DataInputStream input = new DataInputStream(new ByteArrayInputStream(purged.toByteArray()));
+        assertEquals(1, input.readInt());
+        assertEquals(9L, input.readLong());
+        assertEquals(1, input.readInt());
+        assertEquals(posting(1, 100), input.readLong());
+        assertEquals(-1, input.read());
     }
 
     @Test
