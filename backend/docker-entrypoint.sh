@@ -26,7 +26,7 @@ fi
 # 增量构建与旧格式转换期间还会临时占用原生内存。按百分比设置会让“堆上限 + 原生内存”
 # 超过 cgroup 限额，结果是容器被内核直接杀掉，而不是 JVM 先做 GC。
 # 需要调整时设置 NEKO_JAVA_HEAP_MAX / NEKO_JAVA_HEAP_INITIAL（如 3g、768m）。
-JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-1024m}"
+JAVA_HEAP_MAX="${NEKO_JAVA_HEAP_MAX:-1536m}"
 JAVA_HEAP_INITIAL="${NEKO_JAVA_HEAP_INITIAL:-256m}"
 
 echo "启动 NekoMusic 后端 JAR：$JAR_PATH（堆上限 $JAVA_HEAP_MAX）"
