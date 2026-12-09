@@ -361,6 +361,110 @@ class MusicRecognitionIndexRefreshTest {
         }
     }
 
+    @Test
+    void unindexableTracksAreNotRetriedUntilTheirAudioChanges() throws Exception {
+        Map<Integer, Path> audioFiles = new ConcurrentHashMap<>();
+        audioFiles.put(1, audioFile("1.mp3"));
+        audioFiles.put(2, audioFile("2.mp3"));   // 解码失败：解码器里没有它
+        audioFiles.put(4, audioFile("4.mp3"));   // 能解码，但提取不到任何特征
+        FakeDecoder decoder = new FakeDecoder();
+        decoder.put("1.mp3", fingerprint(100_000));
+        decoder.put("4.mp3", new AudioFingerprintEngine.Fingerprint(
+                List.of(), 8L * AudioFingerprintEngine.SAMPLE_RATE));
+        // 曲目 3 在数据库里但没有音频文件。
+        MutableCatalog catalog = new MutableCatalog(List.of(track(1), track(2), track(3), track(4)), false);
+        ConfigManager incrementalOnly = new ConfigManager();
+        incrementalOnly.applyOverrides(Map.of(
+                "music_recognition.index_auto_full_rebuild_enabled", "false"));
+        MusicRecognitionService service = service(catalog, decoder, audioFiles,
+                new MusicRecognitionService.FullIndexDiskCache(tempDirectory.resolve("library.nfi")),
+                incrementalOnly);
+        MusicRecognitionService bootstrap = service(catalog, decoder, audioFiles);
+        try {
+            // 先由允许全量构建的实例生成首份索引，再由线上同款“禁止服务内全量重建”的实例接手。
+            bootstrap.warmUp();
+            awaitIndexed(bootstrap, 1, 10);
+        } finally {
+            bootstrap.close();
+        }
+        try {
+            service.warmUp();
+            awaitIndexed(service, 1, 10);
+            int loads = catalog.loadCount.get();
+
+            // 重启后的第一次元数据变化：三首进不了索引的曲目各重试一次，并被记住。
+            catalog.rename(1, "Played once");
+            service.invalidateIndex();
+            assertTrue(catalog.awaitLoadCount(++loads, 5));
+            awaitIndexed(service, 1, 10);
+            int decodesAfterFirstRetry = decoder.decodeCount();
+
+            // 之后每次元数据变化（线上是每几分钟一次）都不应再解码它们。
+            for (int round = 0; round < 3; round++) {
+                catalog.rename(1, "Played again " + round);
+                service.invalidateIndex();
+                assertTrue(catalog.awaitLoadCount(++loads, 5));
+                awaitIndexed(service, 1, 10);
+            }
+            assertEquals(decodesAfterFirstRetry, decoder.decodeCount(),
+                    "音频未变化的不可索引曲目不得在每次刷新时重新解码");
+
+            // 修复曲目 2 的音频：只有它被重新解码并进入索引，不需要全量重建。
+            audioFiles.put(2, Files.writeString(tempDirectory.resolve("2.mp3"), "2.mp3 repaired"));
+            decoder.put("2.mp3", fingerprint(200_000));
+            decoder.put("query2.wav", fingerprint(200_000));
+            catalog.rename(1, "After repair");
+            service.invalidateIndex();
+            assertTrue(catalog.awaitLoadCount(++loads, 5));
+            awaitIndexed(service, 2, 10);
+            assertEquals(decodesAfterFirstRetry + 1, decoder.decodeCount(),
+                    "音频更换后只重试这一首");
+            int decodesBeforeQuery = decoder.decodeCount();
+            assertEquals(2, service.recognize(tempDirectory.resolve("query2.wav"))
+                    .orElseThrow().track().id());
+            assertEquals(decodesBeforeQuery + 1, decoder.decodeCount());
+
+            // 给曲目 3 补上音频：同样只处理这一首。
+            audioFiles.put(3, audioFile("3.mp3"));
+            decoder.put("3.mp3", fingerprint(300_000));
+            catalog.rename(1, "After upload");
+            service.invalidateIndex();
+            assertTrue(catalog.awaitLoadCount(++loads, 5));
+            awaitIndexed(service, 3, 10);
+            assertEquals(decodesBeforeQuery + 2, decoder.decodeCount());
+        } finally {
+            service.close();
+        }
+    }
+
+    @Test
+    void tracksLongerThanTheIndexLimitAreSkippedWithoutDecoding() throws Exception {
+        MusicRecognitionService.Track tooLong = new MusicRecognitionService.Track(
+                5, "Hour-long mix", "Artist", "Album", 1_000, "", "", "2026-11-18T00:00:00Z");
+        Map<Integer, Path> audioFiles = new ConcurrentHashMap<>();
+        audioFiles.put(1, audioFile("1.mp3"));
+        audioFiles.put(5, audioFile("5.mp3"));
+        FakeDecoder decoder = new FakeDecoder();
+        decoder.put("1.mp3", fingerprint(100_000));
+        decoder.put("5.mp3", fingerprint(500_000));
+        MutableCatalog catalog = new MutableCatalog(List.of(track(1), tooLong), false);
+        MusicRecognitionService service = service(catalog, decoder, audioFiles);
+        try {
+            service.warmUp();
+            awaitIndexed(service, 1, 10);
+            assertEquals(1, decoder.decodeCount(),
+                    "数据库时长已超过索引上限（默认 900 秒）的曲目不应被解码");
+
+            catalog.rename(1, "Played once");
+            service.invalidateIndex();
+            assertTrue(catalog.awaitLoadCount(2, 5));
+            awaitIndexed(service, 1, 10);
+            assertEquals(1, decoder.decodeCount());
+        } finally {
+            service.close();
+        }
+    }
+
     private static List<AudioFingerprintEngine.Landmark> landmarks(long baseHash) {
         List<AudioFingerprintEngine.Landmark> landmarks = new ArrayList<>();
         for (int i = 0; i < 6; i++) {

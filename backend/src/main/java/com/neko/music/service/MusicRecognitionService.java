@@ -76,6 +76,14 @@ public final class MusicRecognitionService implements AutoCloseable {
     private final Semaphore querySlots;
     private final Semaphore liveStreamSlots;
     private final Object buildLock = new Object();
+    /**
+     * 已确认无法建立声纹索引的曲目：没有音频、超过索引时长上限、解码失败或声纹为空。
+     *
+     * <p>这些曲目始终不在已索引集合里，曲库元数据每变化一次（播放数、更新时间等）都会被当成
+     * “新增曲目”再完整解码一遍。这里记下曲目当时的音频文件，文件未变化时增量刷新直接跳过。
+     * 只在进程内记忆：重启后各重试一次；索引时长上限是重启生效的设置，改动后记录自然清空。</p>
+     */
+    private final Map<Integer, UnindexableTrack> unindexableTracks = new ConcurrentHashMap<>();
     private volatile long buildRetryNotBeforeMillis;
 
     private volatile IndexSnapshot currentIndex;
@@ -486,7 +494,8 @@ public final class MusicRecognitionService implements AutoCloseable {
             return incrementalBase;
         }
         if (incrementalBase != null
-                && isAudioIncrementalCatalog(incrementalBase.catalogEntries, catalogEntries)) {
+                && isAudioIncrementalCatalog(
+                        incrementalBase.catalogEntries, incrementalBase.tracks.keySet(), catalogEntries)) {
             IndexSnapshot incremental = buildIncrementalIndex(
                     incrementalBase, catalogTracks, audioFiles, catalogEntries, started);
             if (incremental != null) {
@@ -514,9 +523,17 @@ public final class MusicRecognitionService implements AutoCloseable {
         Set<Future<FingerprintBuildResult>> pendingTasks = ConcurrentHashMap.newKeySet();
 
         logger.info("开始构建曲库声纹索引，数据库歌曲数={}", catalogTracks.size());
+        Map<Integer, AudioAsset> assets = audioAssets(catalogEntries);
         for (Track track : catalogTracks) {
             Path audio = audioFiles.get(track.id());
+            AudioAsset asset = assets.get(track.id());
             if (audio == null) {
+                rememberUnindexable(track, asset, null, "没有可用的音频文件");
+                continue;
+            }
+            String tooLong = overLengthReason(track);
+            if (tooLong != null) {
+                rememberUnindexable(track, asset, audio, tooLong);
                 continue;
             }
             audioFileCount++;
@@ -528,10 +545,14 @@ public final class MusicRecognitionService implements AutoCloseable {
                 } else {
                     cacheHits++;
                     addCachedFingerprint(track, cached, tonalBuilder, indexedTracks, tonalFingerprints);
+                    if (!indexedTracks.containsKey(track.id())) {
+                        rememberUnindexable(track, asset, audio, "声纹缓存中没有可用于索引的特征");
+                    }
                 }
             } catch (Exception e) {
                 failed++;
                 lastFailure = e;
+                rememberUnindexable(track, asset, audio, safeMessage(e));
             }
         }
 
@@ -552,14 +573,19 @@ public final class MusicRecognitionService implements AutoCloseable {
                 // catalog; each result can contain hundreds of landmark objects.
                 pendingTasks.remove(completedTask);
                 FingerprintBuildResult result = completedTask.get();
+                AudioAsset asset = assets.get(result.track().id());
                 if (result.failure() == null) {
                     generated++;
                     addFingerprint(
                             result.track(), result.audio(), result.fingerprint(),
                             indexBuilder, tonalBuilder, indexedTracks, tonalFingerprints);
+                    if (!indexedTracks.containsKey(result.track().id())) {
+                        rememberUnindexable(result.track(), asset, result.audio(), "未提取到可用于索引的声纹特征");
+                    }
                 } else {
                     failed++;
                     lastFailure = result.failure();
+                    rememberUnindexable(result.track(), asset, result.audio(), safeMessage(result.failure()));
                 }
                 if (completed == pendingCount || completed % progressInterval == 0) {
                     logIndexBuildProgress("曲库声纹索引生成",
@@ -635,8 +661,12 @@ public final class MusicRecognitionService implements AutoCloseable {
         Set<Integer> currentIds = new HashSet<>(catalogTracks.stream().map(Track::id).toList());
         Set<Integer> removedIds = new HashSet<>(baseIds);
         removedIds.removeAll(currentIds);
+        Map<Integer, AudioAsset> assets = audioAssets(catalogEntries);
+        // 已确认无法建立索引、且音频文件没有变化的曲目不算“新增”：否则它们会在每次
+        // 元数据变化后被重新解码一遍，而结果不会改变。
         List<Track> addedTracks = catalogTracks.stream()
                 .filter(track -> !baseIds.contains(track.id()))
+                .filter(track -> !isKnownUnindexable(track.id(), assets.get(track.id())))
                 .toList();
         Map<Integer, Track> catalogById = new HashMap<>(catalogTracks.size());
         catalogTracks.forEach(track -> catalogById.put(track.id(), track));
@@ -681,7 +711,14 @@ public final class MusicRecognitionService implements AutoCloseable {
 
         for (Track track : addedTracks) {
             Path audio = audioFiles.get(track.id());
+            AudioAsset asset = assets.get(track.id());
             if (audio == null) {
+                rememberUnindexable(track, asset, null, "没有可用的音频文件");
+                continue;
+            }
+            String tooLong = overLengthReason(track);
+            if (tooLong != null) {
+                rememberUnindexable(track, asset, audio, tooLong);
                 continue;
             }
             audioFileCount++;
@@ -691,12 +728,16 @@ public final class MusicRecognitionService implements AutoCloseable {
                 if (cached != null) {
                     cacheHits++;
                     addCachedFingerprint(track, cached, tonalBuilder, indexedTracks, tonalFingerprints);
+                    if (!indexedTracks.containsKey(track.id())) {
+                        rememberUnindexable(track, asset, audio, "声纹缓存中没有可用于索引的特征");
+                    }
                 } else {
                     pendingTasks.add(completion.submit(() -> generateFingerprint(track, audio)));
                 }
             } catch (Exception e) {
                 failed++;
                 lastFailure = e;
+                rememberUnindexable(track, asset, audio, safeMessage(e));
             }
         }
 
@@ -714,13 +755,18 @@ public final class MusicRecognitionService implements AutoCloseable {
                 completed++;
                 pendingTasks.remove(task);
                 FingerprintBuildResult result = task.get();
+                AudioAsset asset = assets.get(result.track().id());
                 if (result.failure() == null) {
                     generated++;
                     addFingerprint(result.track(), result.audio(), result.fingerprint(),
                             indexBuilder, tonalBuilder, indexedTracks, tonalFingerprints);
+                    if (!indexedTracks.containsKey(result.track().id())) {
+                        rememberUnindexable(result.track(), asset, result.audio(), "未提取到可用于索引的声纹特征");
+                    }
                 } else {
                     failed++;
                     lastFailure = result.failure();
+                    rememberUnindexable(result.track(), asset, result.audio(), safeMessage(result.failure()));
                 }
                 if (completed == pendingCount || completed % progressInterval == 0) {
                     logIndexBuildProgress("增量曲库声纹索引生成",
@@ -797,13 +843,21 @@ public final class MusicRecognitionService implements AutoCloseable {
      * <p>posting 只由音频内容决定，标题 / 歌手 / 专辑 / 播放数 / {@code updated_at}
      * 的变化不应触发全量重建。旧曲目允许被删除；仍在曲库中的旧曲目以文件名和大小
      * 确认音频未替换。文件系统复制导致的 mtime 毫秒误差不视为音频变化。</p>
+     *
+     * <p>只检查已进入索引的曲目。当时没能建立索引的曲目在倒排表里没有任何 posting，
+     * 之后补上或更换音频等同于新增曲目；把它算作“音频被替换”会让修复一首坏文件
+     * 也必须全量重建。</p>
      */
     private static boolean isAudioIncrementalCatalog(
             List<CatalogEntry> baseCatalog,
+            Set<Integer> indexedIds,
             List<CatalogEntry> currentCatalog) {
         Map<Integer, CatalogEntry> currentById = new HashMap<>(currentCatalog.size());
         currentCatalog.forEach(entry -> currentById.put(entry.track.id(), entry));
         for (CatalogEntry oldEntry : baseCatalog) {
+            if (!indexedIds.contains(oldEntry.track.id())) {
+                continue;
+            }
             CatalogEntry currentEntry = currentById.get(oldEntry.track.id());
             if (currentEntry == null) {
                 continue;
@@ -961,6 +1015,44 @@ public final class MusicRecognitionService implements AutoCloseable {
     }
 
     record CatalogEntry(Track track, AudioAsset audio) {
+    }
+
+    /** @param audio 判定时的音频文件；{@code null} 表示当时没有音频 */
+    private record UnindexableTrack(AudioAsset audio, String reason) {
+    }
+
+    private boolean isKnownUnindexable(int musicId, AudioAsset audio) {
+        UnindexableTrack known = unindexableTracks.get(musicId);
+        return known != null && Objects.equals(known.audio, audio);
+    }
+
+    /** 记录并逐首写日志；同一曲目、同一音频、同一原因只写一次。 */
+    private void rememberUnindexable(Track track, AudioAsset audio, Path file, String reason) {
+        UnindexableTrack current = new UnindexableTrack(audio, reason == null ? "" : reason);
+        UnindexableTrack previous = unindexableTracks.put(track.id(), current);
+        if (!current.equals(previous)) {
+            logger.warn("曲目无法建立声纹索引，音频文件变化或服务重启前不再重试: musicId={}, title={}, file={}, reason={}",
+                    track.id(), track.title(), file == null ? "-" : file, current.reason);
+        }
+    }
+
+    /**
+     * 数据库时长已超过索引上限时返回原因，否则返回 {@code null}。
+     *
+     * <p>解码器只能读到超限那一刻才放弃，上限较大时每首超长曲目都要先在堆上攒下上百 MB 的 PCM。
+     * 时长未知（0）或未超限的曲目照常解码，由解码器兜底。</p>
+     */
+    private String overLengthReason(Track track) {
+        int limit = config.getMusicRecognitionIndexMaxTrackDurationSeconds();
+        return track.duration() > limit
+                ? "曲目时长 " + track.duration() + " 秒超过索引上限 " + limit + " 秒"
+                : null;
+    }
+
+    private static Map<Integer, AudioAsset> audioAssets(List<CatalogEntry> catalogEntries) {
+        Map<Integer, AudioAsset> assets = new HashMap<>(catalogEntries.size());
+        catalogEntries.forEach(entry -> assets.put(entry.track.id(), entry.audio));
+        return assets;
     }
 
     private record FingerprintBuildResult(
