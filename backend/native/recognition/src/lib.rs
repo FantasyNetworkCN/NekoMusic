@@ -763,8 +763,19 @@ fn find(
         return None;
     }
     let short = (sample_count as f64 / SAMPLE_RATE) < 6.0;
-    let minimum = if short { 3 } else { 3.max(minimum) };
-    let confidence_threshold = if short {
+    // 调用方传 minimum<=1 且 confidence<=0 时进入无门槛兜底模式：
+    // 即使只有一个对齐点、时间跨度不足或前两名接近，也返回当前最接近候选。
+    let relaxed = minimum <= 1 && minimum_confidence <= 0.0;
+    let minimum = if relaxed {
+        1
+    } else if short {
+        3
+    } else {
+        3.max(minimum)
+    };
+    let confidence_threshold = if relaxed {
+        0.0
+    } else if short {
         minimum_confidence.min(0.03)
     } else {
         minimum_confidence
@@ -794,9 +805,8 @@ fn find(
                 last = last.max(time);
             }
         }
-        if aligned < minimum
-            || (last.wrapping_sub(first).wrapping_mul(HOP_SIZE as i32) as f64 / SAMPLE_RATE) < 1.0
-        {
+        let time_span = last.wrapping_sub(first).wrapping_mul(HOP_SIZE as i32) as f64 / SAMPLE_RATE;
+        if aligned < minimum || (!relaxed && time_span < 1.0) {
             continue;
         }
         let confidence = (aligned as f64 / comparable as f64).min(1.0);
@@ -818,7 +828,8 @@ fn find(
     }
     let mut best = best?;
     let gap = if short { 1 } else { 3 };
-    if runner != 0
+    if !relaxed
+        && runner != 0
         && best.aligned < runner + gap
         && (best.aligned as f64) < (runner as f64 * 1.10).ceil()
     {
@@ -1287,6 +1298,21 @@ mod tests {
         assert_eq!(
             find(&index, &ordered, 128_000, 1, 3, 0.05),
             find(&index, &points, 128_000, 1, 3, 0.05)
+        );
+    }
+
+    #[test]
+    fn zero_threshold_mode_returns_best_single_posting_candidate() {
+        let index = table(&[(555, &[posting(7, 900)])], None);
+        assert_eq!(
+            find(&index, &[555, 0], 8 * 16_000, 1, 1, 0.0),
+            Some(Match {
+                music_id: 7,
+                aligned: 1,
+                confidence: 1.0,
+                offset: 900,
+                runner_up: 0,
+            })
         );
     }
 

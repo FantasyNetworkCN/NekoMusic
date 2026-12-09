@@ -290,13 +290,11 @@ public final class MusicRecognitionService implements AutoCloseable {
     }
 
     /**
-     * 精确匹配未命中时，放宽门槛再查一次，把“差多少”写进日志。
-     *
-     * <p>未命中的请求原先只留下 {@code exactAligned=0}，看不出是完全没有候选、候选是别的歌，
-     * 还是正确的歌只差一点没过门槛。精确索引查表很快，页也刚被读过，多查一次的代价可以忽略。
-     * 只用于诊断，结果不参与判定。</p>
+     * 取当前精确索引中最接近的候选。高门槛只负责优先选择更可信的结果；
+     * 未达门槛时仍返回最接近项，并通过 confidence / matchedLandmarks 告知可信度。
      */
-    private void logNearestRejectedCandidate(IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query) {
+    private Optional<AudioFingerprintEngine.Match> findNearestCandidate(
+            IndexSnapshot snapshot, AudioFingerprintEngine.Fingerprint query) {
         try {
             // 与原生匹配器一致：不足 6 秒的样本使用宽松门槛。
             boolean shortSample = query.durationSeconds() < 6d;
@@ -305,22 +303,26 @@ public final class MusicRecognitionService implements AutoCloseable {
             double requiredConfidence = shortSample
                     ? Math.min(config.getMusicRecognitionMinimumConfidence(), 0.03d)
                     : config.getMusicRecognitionMinimumConfidence();
-            Optional<AudioFingerprintEngine.Match> nearest = snapshot.index.findBest(query, 3, 0d);
+            // minimum=1、confidence=0 进入原生库的“无门槛”模式：
+            // 不再因为少于 3 个点、时间跨度不足或前两名过于接近而丢弃候选。
+            Optional<AudioFingerprintEngine.Match> nearest = snapshot.index.findBest(query, 1, 0d);
             if (nearest.isEmpty()) {
-                logger.info("识曲候选: 放宽门槛后仍无候选（没有曲目能对齐 3 个以上特征点，或前两名过于接近）"
+                logger.info("识曲候选: 无任何可对齐候选"
                                 + " landmarks={} 门槛: aligned>={} confidence>={}",
                         query.landmarks().size(), requiredLandmarks, requiredConfidence);
-                return;
+                return Optional.empty();
             }
             AudioFingerprintEngine.Match match = nearest.get();
             Track track = snapshot.tracks.get(match.musicId());
-            logger.info("识曲候选: 最接近但未达门槛 id={} title={} aligned={} confidence={} runnerUp={} offsetSeconds={}"
+            logger.info("识曲候选: 最接近 id={} title={} aligned={} confidence={} runnerUp={} offsetSeconds={}"
                             + " 门槛: aligned>={} confidence>={}",
                     match.musicId(), track == null ? "(已不在曲库)" : track.title(),
                     match.alignedLandmarks(), match.confidence(), match.runnerUpLandmarks(),
                     Math.max(0d, match.offsetSeconds()), requiredLandmarks, requiredConfidence);
+            return nearest;
         } catch (RuntimeException e) {
-            logger.debug("识曲候选诊断失败: {}", safeMessage(e));
+            logger.warn("识曲候选兜底查询失败: {}", safeMessage(e));
+            return Optional.empty();
         }
     }
 
@@ -356,10 +358,23 @@ public final class MusicRecognitionService implements AutoCloseable {
             }
             // 低内存增量索引保留旧 posting，但会从曲目快照移除已删除歌曲；
             // 陈旧命中不应阻断后续和声匹配。
-        } else {
-            logNearestRejectedCandidate(snapshot, query);
         }
+        Optional<AudioFingerprintEngine.Match> nearest = findNearestCandidate(snapshot, query);
         if (!includeTonalFallback) {
+            if (nearest.isPresent()) {
+                AudioFingerprintEngine.Match value = nearest.get();
+                Track track = snapshot.tracks.get(value.musicId());
+                if (track != null) {
+                    logger.info("识曲兜底: 实时录音未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
+                            value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
+                    return Optional.of(new RecognitionResult(
+                            track,
+                            value.confidence(),
+                            value.alignedLandmarks(),
+                            Math.max(0d, value.offsetSeconds()),
+                            query.durationSeconds()));
+                }
+            }
             logger.info("识曲和声阶段: 已跳过（录音仍在进行，结束时再做和声匹配）");
             return Optional.empty();
         }
@@ -371,21 +386,34 @@ public final class MusicRecognitionService implements AutoCloseable {
                 tonal.map(TonalFingerprintEngine.Match::musicId).orElse(-1),
                 tonal.map(TonalFingerprintEngine.Match::alignedFeatures).orElse(0),
                 tonal.map(TonalFingerprintEngine.Match::confidence).orElse(0d));
-        if (tonal.isEmpty()) {
-            logger.info("识曲未命中: exact=false tonal=false");
-            return Optional.empty();
+        if (tonal.isPresent()) {
+            Track track = snapshot.tracks.get(tonal.get().musicId());
+            if (track != null) {
+                TonalFingerprintEngine.Match value = tonal.get();
+                return Optional.of(new RecognitionResult(
+                        track,
+                        value.confidence(),
+                        value.alignedFeatures(),
+                        Math.max(0d, value.offsetSeconds()),
+                        query.durationSeconds()));
+            }
         }
-        Track track = snapshot.tracks.get(tonal.get().musicId());
-        if (track == null) {
-            return Optional.empty();
+        if (nearest.isPresent()) {
+            AudioFingerprintEngine.Match value = nearest.get();
+            Track track = snapshot.tracks.get(value.musicId());
+            if (track != null) {
+                logger.info("识曲兜底: 精确与和声均未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
+                        value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
+                return Optional.of(new RecognitionResult(
+                        track,
+                        value.confidence(),
+                        value.alignedLandmarks(),
+                        Math.max(0d, value.offsetSeconds()),
+                        query.durationSeconds()));
+            }
         }
-        TonalFingerprintEngine.Match value = tonal.get();
-        return Optional.of(new RecognitionResult(
-                track,
-                value.confidence(),
-                value.alignedFeatures(),
-                Math.max(0d, value.offsetSeconds()),
-                query.durationSeconds()));
+        logger.info("识曲未命中: 没有可返回的现存曲目候选");
+        return Optional.empty();
     }
 
     static short[] resample16kToEngineRate(short[] input) {

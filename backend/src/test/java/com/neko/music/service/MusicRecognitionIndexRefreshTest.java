@@ -494,6 +494,29 @@ class MusicRecognitionIndexRefreshTest {
         }
     }
 
+    @Test
+    void liveAttemptsReturnNearestExactCandidateWithoutThresholds() throws Exception {
+        FakeDecoder decoder = new FakeDecoder();
+        decoder.put("1.mp3", new AudioFingerprintEngine.Fingerprint(
+                landmarks(100_000), 9L * AudioFingerprintEngine.SAMPLE_RATE));
+        MusicRecognitionService service = service(
+                new MutableCatalog(List.of(track(1)), false), decoder, Map.of(1, audioFile("1.mp3")));
+        try {
+            service.warmUp();
+            awaitIndexed(service, 1, 10);
+
+            AudioFingerprintEngine.Fingerprint nearest = new AudioFingerprintEngine.Fingerprint(
+                    List.of(new AudioFingerprintEngine.Landmark(100_000, 0)),
+                    16L * AudioFingerprintEngine.SAMPLE_RATE);
+            MusicRecognitionService.RecognitionResult result = service.matchQuery(nearest, false)
+                    .orElseThrow();
+            assertEquals(1, result.track().id());
+            assertEquals(1, result.matchedLandmarks());
+        } finally {
+            service.close();
+        }
+    }
+
     private static TonalFingerprintEngine.TonalFingerprint tonalReference() {
         int[] roots = {0, 5, 7, 3, 8, 0, 10, 5, 7, 0, 3, 8, 5, 7, 0, 3, 10, 5};
         int[] qualities = {0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0};

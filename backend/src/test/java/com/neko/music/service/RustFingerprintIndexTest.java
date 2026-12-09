@@ -175,6 +175,23 @@ class RustFingerprintIndexTest {
     }
 
     @Test
+    void zeroThresholdsReturnNearestCandidateEvenWithOneAlignedLandmark() {
+        AudioFingerprintEngine.Landmark point =
+                new AudioFingerprintEngine.Landmark(10_000L, 500);
+        AudioFingerprintEngine.Index index = AudioFingerprintEngine.Index.build(Map.of(
+                7, new AudioFingerprintEngine.Fingerprint(
+                        List.of(point), 20L * AudioFingerprintEngine.SAMPLE_RATE)));
+        AudioFingerprintEngine.Fingerprint query = new AudioFingerprintEngine.Fingerprint(
+                List.of(new AudioFingerprintEngine.Landmark(10_000L, 0)),
+                16L * AudioFingerprintEngine.SAMPLE_RATE);
+
+        AudioFingerprintEngine.Match nearest = index.findBest(query, 1, 0d).orElseThrow();
+        assertEquals(7, nearest.musicId());
+        assertEquals(1, nearest.alignedLandmarks());
+        assertEquals(500, nearest.offsetFrames());
+    }
+
+    @Test
     void incrementalNativeIndexRemainsQueryableAcrossCollectionAndConcurrentCalls() throws Exception {
         List<AudioFingerprintEngine.Landmark> points = new ArrayList<>();
         List<AudioFingerprintEngine.Landmark> query = new ArrayList<>();
