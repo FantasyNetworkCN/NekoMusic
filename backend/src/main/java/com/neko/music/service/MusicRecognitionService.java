@@ -360,21 +360,21 @@ public final class MusicRecognitionService implements AutoCloseable {
             // 陈旧命中不应阻断后续和声匹配。
         }
         Optional<AudioFingerprintEngine.Match> nearest = findNearestCandidate(snapshot, query);
-        if (!includeTonalFallback) {
-            if (nearest.isPresent()) {
-                AudioFingerprintEngine.Match value = nearest.get();
-                Track track = snapshot.tracks.get(value.musicId());
-                if (track != null) {
-                    logger.info("识曲兜底: 实时录音未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
-                            value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
-                    return Optional.of(new RecognitionResult(
-                            track,
-                            value.confidence(),
-                            value.alignedLandmarks(),
-                            Math.max(0d, value.offsetSeconds()),
-                            query.durationSeconds()));
-                }
+        if (nearest.isPresent()) {
+            AudioFingerprintEngine.Match value = nearest.get();
+            Track track = snapshot.tracks.get(value.musicId());
+            if (track != null) {
+                logger.info("识曲兜底: 精确索引未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
+                        value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
+                return Optional.of(new RecognitionResult(
+                        track,
+                        value.confidence(),
+                        value.alignedLandmarks(),
+                        Math.max(0d, value.offsetSeconds()),
+                        query.durationSeconds()));
             }
+        }
+        if (!includeTonalFallback) {
             logger.info("识曲和声阶段: 已跳过（录音仍在进行，结束时再做和声匹配）");
             return Optional.empty();
         }
@@ -394,20 +394,6 @@ public final class MusicRecognitionService implements AutoCloseable {
                         track,
                         value.confidence(),
                         value.alignedFeatures(),
-                        Math.max(0d, value.offsetSeconds()),
-                        query.durationSeconds()));
-            }
-        }
-        if (nearest.isPresent()) {
-            AudioFingerprintEngine.Match value = nearest.get();
-            Track track = snapshot.tracks.get(value.musicId());
-            if (track != null) {
-                logger.info("识曲兜底: 精确与和声均未达高门槛，返回最接近候选 id={} title={} aligned={} confidence={}",
-                        value.musicId(), track.title(), value.alignedLandmarks(), value.confidence());
-                return Optional.of(new RecognitionResult(
-                        track,
-                        value.confidence(),
-                        value.alignedLandmarks(),
                         Math.max(0d, value.offsetSeconds()),
                         query.durationSeconds()));
             }
