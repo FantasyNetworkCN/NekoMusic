@@ -161,15 +161,34 @@ public final class MusicRecognitionService implements AutoCloseable {
             throws IOException, InvalidAudioException, AudioTooLongException,
             BusyException, IndexUnavailableException {
         if (!querySlots.tryAcquire()) {
+            logger.warn("识曲请求被拒绝: source=http reason=busy");
             throw new BusyException("识曲任务繁忙，请稍后重试");
         }
+        long started = System.currentTimeMillis();
         try {
             IndexSnapshot snapshot = getUsableIndex();
             AudioFingerprintEngine.Fingerprint query = queryDecoder.decode(
                     uploadedAudio,
                     config.getMusicRecognitionMaxSampleDurationSeconds(),
                     Duration.ofSeconds(config.getMusicRecognitionFfmpegTimeoutSeconds()));
-            return matchFingerprint(snapshot, query);
+            logger.info("识曲查询: source=http file={} duration={}s landmarks={} tonalFrames={} indexedMusic={} indexReady={}",
+                    uploadedAudio.getFileName(), query.durationSeconds(), query.landmarks().size(),
+                    query.tonal().frameCount(), snapshot.index.musicCount(), snapshot.tracks.size());
+            Optional<RecognitionResult> result = matchFingerprint(snapshot, query);
+            if (result.isPresent()) {
+                RecognitionResult match = result.get();
+                logger.info("识曲结果: source=http matched=true id={} title={} confidence={} landmarks={} elapsedMs={}",
+                        match.track().id(), match.track().title(), match.confidence(),
+                        match.matchedLandmarks(), System.currentTimeMillis() - started);
+            } else {
+                logger.info("识曲结果: source=http matched=false elapsedMs={}",
+                        System.currentTimeMillis() - started);
+            }
+            return result;
+        } catch (IndexUnavailableException | InvalidAudioException | AudioTooLongException error) {
+            logger.warn("识曲失败: source=http error={} elapsedMs={}",
+                    error.getMessage(), System.currentTimeMillis() - started);
+            throw error;
         } finally {
             querySlots.release();
         }
@@ -193,8 +212,10 @@ public final class MusicRecognitionService implements AutoCloseable {
             throw new InvalidAudioException("PCM 数据为空或长度无效");
         }
         if (!querySlots.tryAcquire()) {
+            logger.warn("识曲请求被拒绝: source=websocket reason=busy");
             throw new BusyException("识曲任务繁忙，请稍后重试");
         }
+        long started = System.currentTimeMillis();
         try {
             long inputSamples = length / 2L;
             double inputDuration = inputSamples / 16_000d;
@@ -214,7 +235,24 @@ public final class MusicRecognitionService implements AutoCloseable {
             IndexSnapshot snapshot = getUsableIndex();
             AudioFingerprintEngine.Fingerprint query =
                     liveQueryEngine.fingerprint(resample16kToEngineRate(source));
-            return matchFingerprint(snapshot, query);
+            logger.info("识曲查询: source=websocket bytes={} duration={}s landmarks={} tonalFrames={} indexedMusic={}",
+                    length, query.durationSeconds(), query.landmarks().size(),
+                    query.tonal().frameCount(), snapshot.index.musicCount());
+            Optional<RecognitionResult> result = matchFingerprint(snapshot, query);
+            if (result.isPresent()) {
+                RecognitionResult match = result.get();
+                logger.info("识曲结果: source=websocket matched=true id={} title={} confidence={} landmarks={} elapsedMs={}",
+                        match.track().id(), match.track().title(), match.confidence(),
+                        match.matchedLandmarks(), System.currentTimeMillis() - started);
+            } else {
+                logger.info("识曲结果: source=websocket matched=false elapsedMs={}",
+                        System.currentTimeMillis() - started);
+            }
+            return result;
+        } catch (IndexUnavailableException | InvalidAudioException | AudioTooLongException error) {
+            logger.warn("识曲失败: source=websocket error={} elapsedMs={}",
+                    error.getMessage(), System.currentTimeMillis() - started);
+            throw error;
         } finally {
             querySlots.release();
         }
@@ -233,6 +271,11 @@ public final class MusicRecognitionService implements AutoCloseable {
                 query,
                 config.getMusicRecognitionMinimumMatchingLandmarks(),
                 config.getMusicRecognitionMinimumConfidence());
+        logger.info("识曲阶段: landmarks={} tonalFrames={} exactHit={} exactId={} exactAligned={} exactConfidence={}",
+                query.landmarks().size(), query.tonal().frameCount(), exact.isPresent(),
+                exact.map(AudioFingerprintEngine.Match::musicId).orElse(-1),
+                exact.map(AudioFingerprintEngine.Match::alignedLandmarks).orElse(0),
+                exact.map(AudioFingerprintEngine.Match::confidence).orElse(0d));
         if (exact.isPresent()) {
             AudioFingerprintEngine.Match value = exact.get();
             Track track = snapshot.tracks.get(value.musicId());
@@ -250,7 +293,13 @@ public final class MusicRecognitionService implements AutoCloseable {
 
         Optional<TonalFingerprintEngine.Match> tonal = snapshot.tonalIndex.findBest(
                 query.tonal(), snapshot.tonalFingerprints);
+        logger.info("识曲和声阶段: tonalHit={} tonalId={} tonalAligned={} tonalConfidence={}",
+                tonal.isPresent(),
+                tonal.map(TonalFingerprintEngine.Match::musicId).orElse(-1),
+                tonal.map(TonalFingerprintEngine.Match::alignedFeatures).orElse(0),
+                tonal.map(TonalFingerprintEngine.Match::confidence).orElse(0d));
         if (tonal.isEmpty()) {
+            logger.info("识曲未命中: exact=false tonal=false");
             return Optional.empty();
         }
         Track track = snapshot.tracks.get(tonal.get().musicId());

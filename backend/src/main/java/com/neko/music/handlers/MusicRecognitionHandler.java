@@ -84,6 +84,8 @@ public final class MusicRecognitionHandler extends HttpServlet {
             writeError(response, HttpStatus.PAYLOAD_TOO_LARGE_413, maxUploadMessage(maxUploadBytes));
             return;
         }
+        logger.info("识曲HTTP请求: ip={} bytes={} contentType={}",
+                clientAddress(request), audioPart.getSize(), contentType);
 
         Path uploaded = Files.createTempFile("music-recognize-", safeSuffix(audioPart.getSubmittedFileName()));
         try {
@@ -93,8 +95,13 @@ public final class MusicRecognitionHandler extends HttpServlet {
             Optional<MusicRecognitionService.RecognitionResult> result =
                     Main.getMusicRecognitionService().recognize(uploaded);
             if (result.isEmpty()) {
+                logger.info("识曲HTTP结果: matched=false");
                 writeNoMatch(response);
             } else {
+                MusicRecognitionService.RecognitionResult match = result.get();
+                logger.info("识曲HTTP结果: matched=true id={} title={} confidence={} landmarks={}",
+                        match.track().id(), match.track().title(), match.confidence(),
+                        match.matchedLandmarks());
                 writeMatch(response, result.get());
             }
         } catch (UploadTooLargeException e) {

@@ -62,17 +62,20 @@ public final class MusicRecognitionWebSocketEndpoint {
         session.setMaxIdleTimeout(45_000L);
         ConfigManager config = Main.getConfigManager();
         if (config == null || !config.isMusicRecognitionEnabled()) {
+            logger.warn("识曲WS拒绝: session={} reason=disabled", session.getId());
             sendErrorAndClose(session, ApiMessages.translate("recognition.disabled"),
                     CloseReason.CloseCodes.TRY_AGAIN_LATER);
             return;
         }
         MusicRecognitionService service = Main.getMusicRecognitionService();
         if (service == null || !service.tryAcquireLiveStreamSlot()) {
+            logger.warn("识曲WS拒绝: session={} reason=busy", session.getId());
             sendErrorAndClose(session, ApiMessages.translate("recognition.busy"),
                     CloseReason.CloseCodes.TRY_AGAIN_LATER);
             return;
         }
         streamSlotAcquired = true;
+        logger.info("识曲WS打开: session={} liveSlot=true", session.getId());
         send(session, "{\"type\":\"ready\"}");
     }
 
@@ -129,12 +132,16 @@ public final class MusicRecognitionWebSocketEndpoint {
         int minDuration = Main.getConfigManager().getMusicRecognitionMinSampleDurationSeconds();
         if (durationSeconds >= minDuration && durationSeconds >= nextCheckSeconds) {
             nextCheckSeconds = durationSeconds + 1;
+            logger.info("识曲WS检查: session={} bytes={} duration={}s",
+                    session.getId(), totalAudioBytes, durationSeconds);
             tryRecognize(session, false);
         }
     }
 
     @OnClose
     public synchronized void onClose(Session session, CloseReason reason) {
+        logger.info("识曲WS关闭: session={} reason={} bytes={}",
+                session.getId(), reason.getReasonPhrase(), totalAudioBytes);
         finished = true;
         pcm = new byte[0];
         pcmSize = 0;
@@ -145,7 +152,8 @@ public final class MusicRecognitionWebSocketEndpoint {
     @OnError
     public synchronized void onError(Session session, Throwable error) {
         if (error != null) {
-            logger.debug("听歌识曲 WebSocket 异常: {}", error.getMessage());
+            logger.warn("听歌识曲 WebSocket 异常: session={} error={}",
+                    session.getId(), error.getMessage());
         }
         finished = true;
         pcm = new byte[0];
@@ -158,6 +166,9 @@ public final class MusicRecognitionWebSocketEndpoint {
         if (started || !command.path("format").asText("").equals("pcm_s16le")
                 || command.path("sampleRate").asInt() != INPUT_SAMPLE_RATE
                 || command.path("channels").asInt() != 1) {
+            logger.warn("识曲WS启动失败: session={} format={} sampleRate={} channels={}",
+                    session.getId(), command.path("format").asText(""),
+                    command.path("sampleRate").asInt(), command.path("channels").asInt());
             fail(session, "recognition.ws_invalid_format", CloseReason.CloseCodes.CANNOT_ACCEPT);
             return;
         }
@@ -175,6 +186,7 @@ public final class MusicRecognitionWebSocketEndpoint {
         ready.put("sampleRate", INPUT_SAMPLE_RATE);
         ready.put("channels", 1);
         ready.put("maxDurationSeconds", maxDurationSeconds);
+        logger.info("识曲WS开始: session={} maxDuration={}s", session.getId(), maxDurationSeconds);
         send(session, ready.toString());
     }
 
@@ -202,6 +214,9 @@ public final class MusicRecognitionWebSocketEndpoint {
             Optional<MusicRecognitionService.RecognitionResult> result =
                     Main.getMusicRecognitionService().recognizePcm16k(pcm, pcmSize);
             if (result.isPresent()) {
+                logger.info("识曲WS命中: session={} id={} title={} confidence={} landmarks={} final={}",
+                        session.getId(), result.get().track().id(), result.get().track().title(),
+                        result.get().confidence(), result.get().matchedLandmarks(), finalAttempt);
                 ObjectNode response = MusicRecognitionHandler.matchResponse(result.get());
                 response.put("type", "result");
                 send(session, response.toString());
@@ -209,16 +224,21 @@ public final class MusicRecognitionWebSocketEndpoint {
                 pcm = new byte[0];
                 close(session, CloseReason.CloseCodes.NORMAL_CLOSURE);
             } else if (finalAttempt) {
+                logger.info("识曲WS未命中: session={} bytes={} final=true",
+                        session.getId(), pcmSize);
                 ObjectNode response = MusicRecognitionHandler.noMatchResponse();
                 response.put("type", "result");
                 send(session, response.toString());
             }
         } catch (MusicRecognitionService.BusyException e) {
+            logger.warn("识曲WS繁忙: session={} error={}", session.getId(), e.getMessage());
             sendErrorAndClose(session, e.getMessage(), CloseReason.CloseCodes.TRY_AGAIN_LATER);
         } catch (MusicRecognitionService.IndexUnavailableException e) {
+            logger.warn("识曲WS索引不可用: session={} error={}", session.getId(), e.getMessage());
             sendErrorAndClose(session, e.getMessage(), CloseReason.CloseCodes.TRY_AGAIN_LATER);
         } catch (MusicRecognitionService.AudioTooLongException
                  | MusicRecognitionService.InvalidAudioException e) {
+            logger.warn("识曲WS输入无效: session={} error={}", session.getId(), e.getMessage());
             sendErrorAndClose(session, e.getMessage(), CloseReason.CloseCodes.VIOLATED_POLICY);
         } catch (IOException e) {
             logger.warn("流式识曲处理失败", e);
