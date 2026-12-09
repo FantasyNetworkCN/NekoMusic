@@ -1140,7 +1140,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                     exactIndex = RustFingerprintIndex.read(
                             input, hashCount, total, indexedIds, exactIndex);
                 }
-                Map<Long, long[]> tonalPostings = new HashMap<>();
+                Map<Long, int[]> tonalPostings = new HashMap<>();
                 Map<Integer, TonalFingerprintEngine.TonalFingerprint> tonalFingerprints = new HashMap<>();
                 int tonalHashCount = readCount(input, MAX_TONAL_HASHES, "tonal hashes");
                 long totalTonalPostings = 0L;
@@ -1152,7 +1152,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                     if (postingCount == 0 || totalTonalPostings + postingCount > MAX_TOTAL_TONAL_POSTINGS) {
                         throw new IOException("invalid total tonal posting count");
                     }
-                    long[] values = new long[postingCount];
+                    int[] values = new int[postingCount];
                     int kept = 0;
                     for (int j = 0; j < postingCount; j++) {
                         long posting = input.readLong();
@@ -1161,7 +1161,11 @@ public final class MusicRecognitionService implements AutoCloseable {
                             throw new IOException("tonal posting references invalid music id: " + musicId);
                         }
                         if (indexedIds.contains(musicId)) {
-                            values[kept++] = posting;
+                            try {
+                                values[kept++] = TonalPostings.pack(musicId, (int) posting);
+                            } catch (IllegalArgumentException error) {
+                                throw new IOException("tonal posting out of range", error);
+                            }
                         }
                     }
                     staleTonalPostings += postingCount - kept;
@@ -1203,7 +1207,7 @@ public final class MusicRecognitionService implements AutoCloseable {
                         ? AudioFingerprintEngine.Index.restore(Map.of(), indexedCount)
                         : AudioFingerprintEngine.Index.restore(exactIndex, indexedCount);
                 TonalFingerprintEngine.Index tonalIndex =
-                        TonalFingerprintEngine.Index.restore(tonalPostings, indexedCount);
+                        TonalFingerprintEngine.Index.restorePacked(tonalPostings, indexedCount);
                 return Optional.of(new IndexSnapshot(
                         index, tonalIndex, Map.copyOf(indexedTracks), Map.copyOf(tonalFingerprints),
                         List.copyOf(storedCatalog), System.currentTimeMillis()));

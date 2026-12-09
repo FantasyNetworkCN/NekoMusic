@@ -237,22 +237,22 @@ final class TonalFingerprintEngine {
     /** 和声与主音高轮廓的紧凑倒排索引。 */
     static final class Index {
         /** 落盘或全量构建得到的大表；增量构建之间只读共享，从不复制。 */
-        private final FingerprintPostings base;
+        private final TonalPostings base;
         /** 本进程启动后增量追加的 posting；同一 hash 的完整列表是 base 后接 delta。 */
-        private final FingerprintPostings delta;
+        private final TonalPostings delta;
         private final int uniqueHashes;
         private final int musicCount;
 
         private Index(Map<Long, long[]> postings, int musicCount) {
-            this(FingerprintPostings.copyOf(postings), FingerprintPostings.empty(), musicCount);
+            this(TonalPostings.fromLong(postings), TonalPostings.empty(), musicCount);
         }
 
-        private Index(FingerprintPostings base, FingerprintPostings delta, int musicCount) {
+        private Index(TonalPostings base, TonalPostings delta, int musicCount) {
             this.base = base;
             this.delta = delta;
             int extra = 0;
-            for (Map.Entry<Long, long[]> entry : delta.entrySet()) {
-                if (base.get(entry.getKey().longValue()) == null) {
+            for (Map.Entry<Long, int[]> entry : delta.entries()) {
+                if (base.get(entry.getKey()) == null) {
                     extra++;
                 }
             }
@@ -275,6 +275,13 @@ final class TonalFingerprintEngine {
             return new Index(postings, musicCount);
         }
 
+        static Index restorePacked(Map<Long, int[]> postings, int musicCount) {
+            if (musicCount < 0) {
+                throw new IllegalArgumentException("musicCount cannot be negative");
+            }
+            return new Index(TonalPostings.copyOf(postings), TonalPostings.empty(), musicCount);
+        }
+
         int musicCount() {
             return musicCount;
         }
@@ -289,14 +296,27 @@ final class TonalFingerprintEngine {
 
         /** 同一 hash 的完整 posting 列表；会拼接两层并分配新数组，仅供测试与离线核对。 */
         long[] postings(long hash) {
-            long[] first = base.get(hash);
-            long[] second = delta.get(hash);
+            int[] first = base.get(hash);
+            int[] second = delta.get(hash);
             if (first == null || second == null) {
-                return first != null ? first : second;
+                return toLong(first != null ? first : second);
             }
-            long[] merged = Arrays.copyOf(first, first.length + second.length);
+            int[] merged = Arrays.copyOf(first, first.length + second.length);
             System.arraycopy(second, 0, merged, first.length, second.length);
-            return merged;
+            return toLong(merged);
+        }
+
+        private static long[] toLong(int[] postings) {
+            if (postings == null) {
+                return null;
+            }
+            long[] values = new long[postings.length];
+            for (int i = 0; i < postings.length; i++) {
+                int posting = postings[i];
+                values[i] = ((long) TonalPostings.musicId(posting) << 32)
+                        | (TonalPostings.frame(posting) & 0xffff_ffffL);
+            }
+            return values;
         }
 
         /**
@@ -325,15 +345,15 @@ final class TonalFingerprintEngine {
 
         @FunctionalInterface
         private interface HashVisitor {
-            void visit(long hash, long[] first, long[] second) throws IOException;
+            void visit(long hash, int[] first, int[] second) throws IOException;
         }
 
         private void forEachHash(HashVisitor visitor) throws IOException {
-            for (Map.Entry<Long, long[]> entry : base.entrySet()) {
+            for (Map.Entry<Long, int[]> entry : base.entries()) {
                 long hash = entry.getKey();
                 visitor.visit(hash, entry.getValue(), delta.get(hash));
             }
-            for (Map.Entry<Long, long[]> entry : delta.entrySet()) {
+            for (Map.Entry<Long, int[]> entry : delta.entries()) {
                 long hash = entry.getKey();
                 if (base.get(hash) == null) {
                     visitor.visit(hash, entry.getValue(), null);
@@ -341,7 +361,7 @@ final class TonalFingerprintEngine {
             }
         }
 
-        private static int liveCount(long[] postings, IntPredicate live) {
+        private static int liveCount(int[] postings, IntPredicate live) {
             if (postings == null) {
                 return 0;
             }
@@ -349,37 +369,39 @@ final class TonalFingerprintEngine {
                 return postings.length;
             }
             int kept = 0;
-            for (long posting : postings) {
-                if (live.test((int) (posting >>> 32))) {
+            for (int posting : postings) {
+                if (live.test(TonalPostings.musicId(posting))) {
                     kept++;
                 }
             }
             return kept;
         }
 
-        private static void writeLive(DataOutputStream output, long[] postings, IntPredicate live)
+        private static void writeLive(DataOutputStream output, int[] postings, IntPredicate live)
                 throws IOException {
             if (postings == null) {
                 return;
             }
-            for (long posting : postings) {
-                if (live == null || live.test((int) (posting >>> 32))) {
-                    output.writeLong(posting);
+            for (int posting : postings) {
+                int musicId = TonalPostings.musicId(posting);
+                if (live == null || live.test(musicId)) {
+                    output.writeLong(((long) musicId << 32)
+                            | (TonalPostings.frame(posting) & 0xffff_ffffL));
                 }
             }
         }
 
         static final class Builder {
-            private final FingerprintPostings basePostings;
-            private final FingerprintPostings previousDelta;
+            private final TonalPostings basePostings;
+            private final TonalPostings previousDelta;
             /** 只保存本次（及此前增量层）新增的 posting，不含基础表里的旧列表。 */
-            private final Map<Long, LongList> mutable = new HashMap<>();
+            private final Map<Long, IntList> mutable = new HashMap<>();
             private int indexedMusic;
             private long totalPostings;
 
             private Builder(Index base) {
-                basePostings = base == null ? FingerprintPostings.empty() : base.base;
-                previousDelta = base == null ? FingerprintPostings.empty() : base.delta;
+                basePostings = base == null ? TonalPostings.empty() : base.base;
+                previousDelta = base == null ? TonalPostings.empty() : base.delta;
                 indexedMusic = base == null ? 0 : base.musicCount;
                 totalPostings = base == null ? 0L : base.postingCount();
             }
@@ -426,28 +448,28 @@ final class TonalFingerprintEngine {
                 if (totalPostings >= MAX_INDEX_TOTAL_POSTINGS) {
                     return;
                 }
-                long posting = ((long) musicId << 32) | (frame & 0xffff_ffffL);
+                int posting = TonalPostings.pack(musicId, frame);
                 // 和声 hash 种类很少、单个列表极长，新增一首歌几乎会触及全部 hash。
                 // 这里只接上一层增量的短列表，绝不复制基础表的长列表。
-                LongList values = mutable.computeIfAbsent(
-                        hash, ignored -> new LongList(previousDelta.get(hash)));
+                IntList values = mutable.computeIfAbsent(
+                        hash, ignored -> new IntList(previousDelta.get(hash)));
                 values.add(posting);
                 totalPostings++;
             }
 
             Index build() {
-                Map<Long, long[]> additions = new HashMap<>();
+                Map<Long, int[]> additions = new HashMap<>();
                 mutable.forEach((hash, values) -> additions.put(hash, values.toArray()));
                 mutable.clear();
                 if (basePostings.isEmpty() && previousDelta.isEmpty()) {
-                    return new Index(additions, indexedMusic);
+                    return new Index(TonalPostings.copyOf(additions), TonalPostings.empty(), indexedMusic);
                 }
                 // 基础表原样共享；增量层始终只有一层（上一层未被触及的列表直接复用数组），
                 // 多次增量不会叠出越来越深的覆盖链，也不会让旧版本的长列表滞留在堆里。
-                for (Map.Entry<Long, long[]> entry : previousDelta.entrySet()) {
+                for (Map.Entry<Long, int[]> entry : previousDelta.entries()) {
                     additions.putIfAbsent(entry.getKey(), entry.getValue());
                 }
-                return new Index(basePostings, FingerprintPostings.copyOf(additions), indexedMusic);
+                return new Index(basePostings, TonalPostings.copyOf(additions), indexedMusic);
             }
         }
 
@@ -479,13 +501,13 @@ final class TonalFingerprintEngine {
             for (QueryToken token : tokens) {
                 // 先基础表后增量层，遍历顺序与把两段列表拼接后完全一致。
                 for (int layer = 0; layer < 2 && comparisons < MAX_COMPARISONS; layer++) {
-                    long[] matches = (layer == 0 ? base : this.delta).get(token.hash());
+                    int[] matches = (layer == 0 ? base : this.delta).get(token.hash());
                     if (matches == null || matches.length == 0) {
                         continue;
                     }
-                    for (long posting : matches) {
-                        int musicId = (int) (posting >>> 32);
-                        int referenceFrame = (int) posting;
+                    for (int posting : matches) {
+                        int musicId = TonalPostings.musicId(posting);
+                        int referenceFrame = TonalPostings.frame(posting);
                         int delta = referenceFrame - token.frame();
                         if (delta < 0) {
                             continue;
