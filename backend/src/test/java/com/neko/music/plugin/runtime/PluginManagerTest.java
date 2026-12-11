@@ -31,6 +31,10 @@ class PluginManagerTest {
 
             Path events = tempDir.resolve("plugins").resolve("data").resolve("demo").resolve("events.log");
             assertTrue(Files.readString(events).contains("enable"));
+            assertTrue(new String(manager.readAdminResource("demo", ""), StandardCharsets.UTF_8)
+                    .contains("admin-page"));
+            assertTrue(new String(manager.readAdminResource("demo", "app.js"), StandardCharsets.UTF_8)
+                    .contains("console.log"));
 
             manager.disable("demo");
             String log = Files.readString(events);
@@ -51,9 +55,20 @@ class PluginManagerTest {
                       "id": "demo",
                       "name": "Demo",
                       "version": "1.0.0",
-                      "mainClass": "sampleplugin.DummyPlugin"
+                      "mainClass": "sampleplugin.DummyPlugin",
+                      "admin": {
+                        "title": "Demo",
+                        "page": "web/index.html"
+                      }
                     }
                     """.getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+
+            out.putNextEntry(new JarEntry("web/index.html"));
+            out.write("<div>admin-page</div>".getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new JarEntry("web/app.js"));
+            out.write("console.log('ok')".getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
 
             String className = "sampleplugin.DummyPlugin";
