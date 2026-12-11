@@ -95,8 +95,8 @@ public final class SystemSettingRegistry {
             list("network.extra_client_ip_headers", Group.NETWORK, "额外客户端 IP 头", "",
                     "仅 auto 模式生效，每行一个头名；用于内置清单之外的新 CDN"),
             // ---------- 消息通知 ----------
-            text("Msg.url", Group.NOTIFY, "Hook 地址", "127.0.0.1:8080", "系统通知与告警的消息推送地址，留空表示不推送"),
-            secret("Msg.token", Group.NOTIFY, "Hook Token", "消息推送接口的鉴权 Token"),
+            text("Msg.url", Group.NOTIFY, "WebHook 地址", "127.0.0.1:8080", "系统通知与告警的消息推送地址，留空表示不推送"),
+            secret("Msg.token", Group.NOTIFY, "WebHook Token", "消息推送接口的鉴权 Token"),
 
             // ---------- 存储 ----------
             number("storage.min_free_gb", Group.STORAGE, "最低可用空间（GB）", "3", 0, 100000,
