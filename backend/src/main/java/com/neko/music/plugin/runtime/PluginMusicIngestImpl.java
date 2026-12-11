@@ -34,7 +34,14 @@ final class PluginMusicIngestImpl implements PluginMusicIngest {
         Path lyricsFile = Files.createTempFile(dataDirectory, "plugin-lyrics-", ".lrc");
         try {
             String lyrics = request.lyricsContent() == null ? "" : request.lyricsContent();
-            Files.writeString(lyricsFile, lyrics, StandardCharsets.UTF_8);
+            boolean rich = NekoLyrics.FORMAT.equalsIgnoreCase(request.lyricsFormat());
+            String plainLyrics = rich
+                    ? NekoLyrics.deserialize(lyrics).map(NekoLyrics::toLrc).orElse("")
+                    : lyrics;
+            if (plainLyrics.isBlank()) {
+                plainLyrics = "[00:00.00]暂无歌词\n";
+            }
+            Files.writeString(lyricsFile, plainLyrics, StandardCharsets.UTF_8);
 
             Optional<AdminMusicIngestService.IngestedMusic> duplicate =
                     ingestService.findSameTitleDuplicate(request.title(), request.artist(), request.album());
@@ -61,7 +68,7 @@ final class PluginMusicIngestImpl implements PluginMusicIngest {
             }
 
             AdminMusicIngestService.IngestedMusic row = ingested.get();
-            if (NekoLyrics.FORMAT.equalsIgnoreCase(request.lyricsFormat())
+            if (rich
                     && !lyrics.isBlank()
                     && Main.getLyricsDatabaseManager().upsert(row.id(), lyrics, NekoLyrics.FORMAT)) {
                 SearchIndexService.notifyMusicChanged(row.id());
