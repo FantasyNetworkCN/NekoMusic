@@ -187,15 +187,15 @@ onUnmounted(() => {
     <div
       class="app-footer"
       :class="{
-        'app-footer--raised': hasTrack && !isDownloadPage && !isLyricsToolPage,
+        'app-footer--raised': hasTrack && !isDownloadPage && !isLyricsToolPage && !isAdminPage,
       }"
     >
-      <SiteFooter v-if="!isDownloadPage && !isTogetherLaunchPage" />
+      <SiteFooter v-if="!isDownloadPage && !isTogetherLaunchPage && !isAdminPage" />
     </div>
 
     <div
       class="app-player"
-      :class="{ 'app-player--hidden': !hasTrack || isDownloadPage || isTogetherLaunchPage || isPlayerPage || isLyricsToolPage }"
+      :class="{ 'app-player--hidden': !hasTrack || isDownloadPage || isTogetherLaunchPage || isPlayerPage || isLyricsToolPage || isAdminPage }"
     >
       <!-- 不能 v-if 卸载：<audio> 是唯一播放源，卸载即打断播放（含下载页） -->
       <GlobalPlayer :chrome-dark="isChromeDarkShell" />
