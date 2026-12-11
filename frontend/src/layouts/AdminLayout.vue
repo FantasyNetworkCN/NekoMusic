@@ -20,6 +20,12 @@ const route = useRoute()
 const sidebarRef = ref(null)
 const adminInfo = ref({})
 const isPluginPage = computed(() => route.path.startsWith('/admin/plugin/'))
+const watermarkText = computed(() => {
+  const username = String(adminInfo.value.username || '').trim()
+  const email = String(adminInfo.value.email || '').trim()
+  return [username, email].filter(Boolean).join(' · ') || '管理员'
+})
+const watermarkItems = computed(() => Array.from({ length: 120 }, () => watermarkText.value))
 
 function loadAdminInfo() {
   const stored = localStorage.getItem('adminInfo')
@@ -71,14 +77,46 @@ onUnmounted(() => {
         <RouterView />
       </div>
     </div>
+
+    <div class="admin-watermark" aria-hidden="true">
+      <span v-for="(text, index) in watermarkItems" :key="index">{{ text }}</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .admin-layout {
+  position: relative;
   display: flex;
   min-height: 100dvh;
   color: var(--n-text);
+}
+
+.admin-watermark {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--n-z-header) + 30);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-auto-rows: 112px;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.admin-watermark span {
+  max-width: 280px;
+  overflow: hidden;
+  color: rgba(210, 235, 242, .075);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: 1.4;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: rotate(-22deg);
 }
 
 .admin-main-content {
