@@ -35,12 +35,7 @@ final class PluginMusicIngestImpl implements PluginMusicIngest {
         try {
             String lyrics = request.lyricsContent() == null ? "" : request.lyricsContent();
             boolean rich = NekoLyrics.FORMAT.equalsIgnoreCase(request.lyricsFormat());
-            String plainLyrics = rich
-                    ? NekoLyrics.deserialize(lyrics).map(NekoLyrics::toLrc).orElse("")
-                    : lyrics;
-            if (plainLyrics.isBlank()) {
-                plainLyrics = "[00:00.00]暂无歌词\n";
-            }
+            String plainLyrics = plainLyricsForValidation(request.lyricsFormat(), lyrics);
             Files.writeString(lyricsFile, plainLyrics, StandardCharsets.UTF_8);
 
             Optional<AdminMusicIngestService.IngestedMusic> duplicate =
@@ -82,5 +77,13 @@ final class PluginMusicIngestImpl implements PluginMusicIngest {
     private static Result toResult(AdminMusicIngestService.IngestedMusic row, boolean existed) {
         return new Result(row.id(), row.title(), row.artist(), row.album(), row.duration(),
                 row.createdAt(), existed);
+    }
+
+    static String plainLyricsForValidation(String format, String content) {
+        String lyrics = content == null ? "" : content;
+        String plain = NekoLyrics.FORMAT.equalsIgnoreCase(format)
+                ? NekoLyrics.deserialize(lyrics).map(NekoLyrics::toLrc).orElse("")
+                : lyrics;
+        return plain.isBlank() ? "[00:00.00]暂无歌词\n" : plain;
     }
 }
