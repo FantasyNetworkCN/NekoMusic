@@ -43,4 +43,7 @@ public interface PluginMusicIngest {
      * @return 新入库或站内已存在曲目；被内容规则拒绝或无法入库时返回空
      */
     Optional<Result> ingest(Request request) throws Exception;
+
+    /** 当前运行目录是否满足音乐写入的最低剩余空间要求。 */
+    boolean hasCapacity();
 }

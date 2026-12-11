@@ -59,7 +59,6 @@ public record SystemSettingDefinition(
         AUDIO("音频处理"),
         VIDEO_RENDER("视频渲染"),
         AUTH("NekoAuth 登录"),
-        CONTENT("内容过滤"),
         RECOMMENDATION("每日推荐"),
         RECOGNITION("听歌识曲"),
         SEARCH("本地搜索"),

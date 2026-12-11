@@ -121,18 +121,6 @@ class ConfigManagerOverrideTest {
     }
 
     @Test
-    @DisplayName("内容黑名单：列表项按行登记并立即生效")
-    void contentBlacklistReachesGetter() {
-        ConfigManager config = new ConfigManager();
-        config.applyOverrides(Map.of("content_filter.blacklist", "Angle Grinder\n周杰伦"));
-
-        assertEquals(java.util.List.of("Angle Grinder", "周杰伦"),
-                config.getContentBlacklistKeywords());
-        assertEquals("Angle Grinder\n周杰伦",
-                config.effectiveValue("content_filter.blacklist").orElseThrow());
-    }
-
-    @Test
     @DisplayName("effectiveValue：键缺失返回 empty，供首次启动回退到出厂默认值")
     void effectiveValueIsEmptyForMissingKeys() {
         ConfigManager config = new ConfigManager();

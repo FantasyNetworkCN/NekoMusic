@@ -8,7 +8,6 @@ import com.neko.music.model.ErrorResponse;
 import com.neko.music.Main;
 import com.neko.music.service.EmbeddedMetadataSyncService;
 import com.neko.music.service.MusicIngestSupport;
-import com.neko.music.service.MusicContentBlacklist;
 import com.neko.music.service.MusicPlayabilityService;
 import com.neko.music.service.SearchIndexService;
 import com.neko.music.util.CoverArtCache;
@@ -249,13 +248,6 @@ public class MusicManagementHandler extends HttpServlet {
                 return;
             }
 
-            if (MusicContentBlacklist.matchCurrent(
-                    addRequest.title(), addRequest.artist(), addRequest.album()).isPresent()) {
-                HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400,
-                        new ErrorResponse(ApiMessages.translate("content.blacklisted")));
-                return;
-            }
-            
             int id;
             try (Connection conn = Main.getDatabaseManager().getConnection()) {
                 String sql = "INSERT INTO music (title, artist, album, duration, language, tags, upload_user_id, title_pinyin, title_pinyin_initials, title_word_initials, artist_pinyin, artist_pinyin_initials, artist_word_initials, album_pinyin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";

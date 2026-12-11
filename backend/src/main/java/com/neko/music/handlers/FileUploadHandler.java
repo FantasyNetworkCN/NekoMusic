@@ -6,7 +6,6 @@ import com.neko.music.model.ErrorResponse;
 import com.neko.music.Main;
 import com.neko.music.service.EmbeddedMetadataSyncService;
 import com.neko.music.service.MusicIngestSupport;
-import com.neko.music.service.MusicContentBlacklist;
 import com.neko.music.util.CoverArtCache;
 import com.neko.music.util.EmbeddedCoverReader;
 import com.neko.music.util.AudioMediaProbe;
@@ -81,12 +80,6 @@ public class FileUploadHandler extends HttpServlet {
                 return;
             }
 
-            if (MusicContentBlacklist.matchCurrent(title, artist, album).isPresent()) {
-                HandlerResponses.writeJson(response, HttpStatus.BAD_REQUEST_400,
-                        new ErrorResponse(ApiMessages.translate("content.blacklisted")));
-                return;
-            }
-            
             // 验证歌词文件必填、类型与格式
             if (!validateLyricsOrReject(response, form.lyricsFilePart, true)) {
                 return;

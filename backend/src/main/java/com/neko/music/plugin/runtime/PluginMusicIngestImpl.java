@@ -5,6 +5,7 @@ import com.neko.music.plugin.api.PluginMusicIngest;
 import com.neko.music.service.AdminMusicIngestService;
 import com.neko.music.service.SearchIndexService;
 import com.neko.music.util.NekoLyrics;
+import com.neko.music.util.RuntimeDiskGuard;
 import org.slf4j.Logger;
 
 import java.nio.charset.StandardCharsets;
@@ -72,6 +73,11 @@ final class PluginMusicIngestImpl implements PluginMusicIngest {
         } finally {
             Files.deleteIfExists(lyricsFile);
         }
+    }
+
+    @Override
+    public boolean hasCapacity() {
+        return RuntimeDiskGuard.hasSufficientSpaceForMusicWrites();
     }
 
     private static Result toResult(AdminMusicIngestService.IngestedMusic row, boolean existed) {

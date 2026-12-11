@@ -5,7 +5,6 @@ import com.neko.music.Main;
 import com.neko.music.model.UserUpload;
 import com.neko.music.service.EmbeddedMetadataSyncService;
 import com.neko.music.service.MusicIngestSupport;
-import com.neko.music.service.MusicContentBlacklist;
 import com.neko.music.service.SearchIndexService;
 import com.neko.music.util.AtomicFiles;
 import com.neko.music.util.AudioMediaProbe;
@@ -194,12 +193,6 @@ public class AdminUploadAuditHandler extends ApiServlet {
                 return;
             }
 
-            if (MusicContentBlacklist.matchCurrent(
-                    upload.getTitle(), upload.getArtist(), upload.getAlbum()).isPresent()) {
-                sendErrorResponse(response, 400, "content.blacklisted");
-                return;
-            }
-            
             Path sourceMusicPath = Paths.get(upload.getMusicFilePath());
             Path sourceCoverPath = upload.getCoverFilePath() == null || upload.getCoverFilePath().isBlank()
                     ? null : Paths.get(upload.getCoverFilePath());

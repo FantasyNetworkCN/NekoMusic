@@ -5,7 +5,7 @@
  * 视觉参考 ArchoeraMusic 的侧栏（SMenu 观感）：
  *  - 圆角导航项 + 选中态 primary@10% 背景 + 内缩圆角指示条（非整行 border-left）
  *  - 悬浮态为中性 onSurface@5%
- *  - 分组标题（概览 / 内容 / 运营）
+ *  - 分组标题（概览 / 内容 / 插件 / 运营）
  *  - 顶部 Logo 字标
  * 权限：当前只有 ADMIN 一个后台角色，登录后具备全部后台能力。
  */
@@ -81,10 +81,11 @@ const navGroups = computed(() => {
   if (hasPermission('settings_view')) {
     ops.push({ to: '/admin/settings', icon: 'settings', label: '系统设置' })
   }
+  const plugins = []
   if (hasPermission('settings_view')) {
-    ops.push({ to: '/admin/plugins', icon: 'puzzle', label: '插件管理' })
+    plugins.push({ to: '/admin/plugins', icon: 'puzzle', label: '插件管理' })
   }
-  ops.push(...pluginPages.value)
+  plugins.push(...pluginPages.value)
   if (hasPermission('operation_log_view')) {
     // 操作日志 = 后台写操作留痕（改了什么、谁改的）；访问日志在「安全」页里
     ops.push({ to: '/admin/logs', icon: 'clipboard-check', label: '操作日志' })
@@ -93,6 +94,7 @@ const navGroups = computed(() => {
   return [
     { title: '概览', items: overview },
     { title: '内容', items: content },
+    { title: '插件', items: plugins },
     { title: '运营', items: ops },
   ].filter((g) => g.items.length > 0)
 })

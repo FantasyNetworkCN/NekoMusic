@@ -223,7 +223,7 @@ public final class PluginManager {
         if (normalized.isEmpty() || normalized.contains("..") || normalized.contains("\0")) {
             throw new PluginException("插件资源路径非法");
         }
-        String resource = base + normalized;
+        String resource = normalized.equals(entry) ? entry : base + normalized;
         try (java.util.jar.JarFile jar = new java.util.jar.JarFile(plugin.jarPath.toFile())) {
             java.util.jar.JarEntry jarEntry = jar.getJarEntry(resource);
             if (jarEntry == null || jarEntry.isDirectory()) {
