@@ -55,14 +55,14 @@ const reload = () => {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  min-height: 100%;
+  min-height: 0;
 }
 .plugin-frame {
   flex: 1;
   width: 100%;
   min-height: 0;
   border: 0;
-  border-radius: var(--n-radius-lg);
+  border-radius: 0;
   background: #08111c;
 }
 .plugin-reload {

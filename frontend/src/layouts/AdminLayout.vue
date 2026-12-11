@@ -161,14 +161,28 @@ onUnmounted(() => {
 }
 
 .admin-main-content--plugin {
-  padding: var(--n-space-3);
+  height: 100dvh;
+  padding: 0;
+  overflow: hidden;
 }
 
 .admin-main-content--plugin .admin-header {
-  margin-bottom: var(--n-space-3);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex: none;
+  margin: 0;
+  padding: 12px 20px;
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  border-radius: 0;
+  background: rgba(8, 20, 32, .96);
 }
 
 .admin-content-wrapper--plugin {
+  flex: 1;
+  min-height: 0;
   padding: 0;
   overflow: hidden;
 }
