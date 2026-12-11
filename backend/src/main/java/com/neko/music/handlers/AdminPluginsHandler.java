@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -38,7 +39,7 @@ public class AdminPluginsHandler extends ApiServlet {
         }
         String path = request.getPathInfo();
         if (path != null && !path.isBlank() && !"/".equals(path)) {
-            sendErrorResponse(response, HttpServletResponse.SC_NOT_FOUND, "插件接口不存在");
+            serveAdminPage(request, response, normalizePath(path));
             return;
         }
         try {
@@ -152,6 +153,32 @@ public class AdminPluginsHandler extends ApiServlet {
         }
     }
 
+    private void serveAdminPage(HttpServletRequest request, HttpServletResponse response, String path)
+            throws IOException {
+        String[] segments = segments(path);
+        if (segments.length < 2 || !"ui".equalsIgnoreCase(segments[1])) {
+            sendErrorResponse(response, HttpServletResponse.SC_NOT_FOUND, "插件接口不存在");
+            return;
+        }
+        String id = segments[0];
+        String asset = segments.length <= 2
+                ? ""
+                : String.join("/", Arrays.copyOfRange(segments, 2, segments.length));
+        try {
+            byte[] bytes = requireManager().readAdminResource(id, asset);
+            if (bytes.length > 8 * 1024 * 1024) {
+                sendErrorResponse(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, "插件页面资源过大");
+                return;
+            }
+            String effective = asset.isBlank() ? "index.html" : asset;
+            response.setContentType(contentType(effective));
+            response.setContentLength(bytes.length);
+            response.getOutputStream().write(bytes);
+        } catch (PluginException e) {
+            sendErrorResponse(response, HttpServletResponse.SC_NOT_FOUND, e.getMessage());
+        }
+    }
+
     private boolean authorize(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setHeader("Cache-Control", HttpResourceCache.CACHE_CONTROL_NO_STORE);
         return PermissionHelper.checkAdmin(request, response);
@@ -187,6 +214,20 @@ public class AdminPluginsHandler extends ApiServlet {
             case "reload" -> "插件已热重载";
             default -> "ok";
         };
+    }
+
+    private static String contentType(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html;charset=UTF-8";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript;charset=UTF-8";
+        if (lower.endsWith(".css")) return "text/css;charset=UTF-8";
+        if (lower.endsWith(".json")) return "application/json;charset=UTF-8";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
     }
 
     private static long copyLimited(InputStream in, OutputStream out, long maxBytes) throws IOException {

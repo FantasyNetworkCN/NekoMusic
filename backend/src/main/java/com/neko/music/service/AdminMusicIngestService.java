@@ -158,7 +158,7 @@ public class AdminMusicIngestService {
 
             IngestedMusic row = loadIngestedMusic(musicId);
             MusicIngestSupport.invalidateRecognitionIndex();
-            logger.info("网易云补全入库成功 id={} title={}", musicId, title);
+            logger.info("插件下载入库成功 id={} title={}", musicId, title);
             return java.util.Optional.of(row);
         } catch (Exception e) {
             if (musicId > 0) {
@@ -423,7 +423,7 @@ public class AdminMusicIngestService {
 
     /**
      * 按规范化歌名 + 歌手关联（及同标题同专辑）查找曲库中已存在的同一首。
-     * 用于网易云补全、上传入库等，避免「查询词不同但实为同一曲」重复写入。
+     * 用于外站导入、上传入库等，避免「查询词不同但实为同一曲」重复写入。
      */
     public Optional<IngestedMusic> findExistingDuplicate(String title, String artist, String album)
             throws SQLException {

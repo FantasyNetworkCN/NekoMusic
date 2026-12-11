@@ -30,4 +30,10 @@ public interface PluginContext {
     PluginEventBus events();
 
     ClassLoader classLoader();
+
+    /** 后台插件页面 / API 的宿主管理员鉴权。 */
+    PluginAdmin admin();
+
+    /** 宿主曲库入库服务。插件不得自行写 music、lyrics 或媒体目录。 */
+    PluginMusicIngest musicIngest();
 }

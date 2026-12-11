@@ -440,6 +440,17 @@ const router = createRouter({
           }
         },
         {
+          path: 'plugins/:pluginId',
+          name: 'admin-plugin-page',
+          component: () => import('@/views/admin/AdminPluginView.vue'),
+          beforeEnter: adminGuard,
+          meta: {
+            title: '插件设置 - Neko歌姬计划',
+            description: '插件后台设置页面。',
+            keywords: '插件设置,后台管理'
+          }
+        },
+        {
           path: 'logs',
           name: 'admin-logs',
           component: () => import('@/views/admin/AdminLogsView.vue'),

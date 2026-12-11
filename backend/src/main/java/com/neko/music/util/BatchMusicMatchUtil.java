@@ -8,7 +8,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 批量搜索 / 网易云补全共用的歌名、歌手归一化与匹配。
+ * 批量搜索 / 外站导入共用的歌名、歌手归一化与匹配。
  */
 public final class BatchMusicMatchUtil {
 

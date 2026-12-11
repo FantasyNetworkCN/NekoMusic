@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
 
 /** 插件 JAR 根目录的 neko-plugin.json。 */
 public record PluginDescriptor(String id, String name, String version, String mainClass,
-                               String description, String author) {
+                               String description, String author, String adminPage,
+                               String adminTitle, String adminIcon) {
 
     public static final String DESCRIPTOR_ENTRY = "neko-plugin.json";
     private static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
@@ -57,9 +58,28 @@ public record PluginDescriptor(String id, String name, String version, String ma
             }
             String description = text(root, "description", false);
             String author = text(root, "author", false);
+            String adminPage = null;
+            String adminTitle = "";
+            String adminIcon = "";
+            JsonNode admin = root.path("admin");
+            if (admin.isObject()) {
+                adminPage = normalizeAdminPage(text(admin, "page", true));
+                adminTitle = text(admin, "title", false);
+                adminIcon = text(admin, "icon", false);
+                if (adminTitle == null || adminTitle.isBlank()) {
+                    adminTitle = name;
+                }
+                if (adminIcon == null) {
+                    adminIcon = "";
+                }
+            } else if (!admin.isMissingNode() && !admin.isNull()) {
+                throw new PluginException("插件描述字段 admin 必须是对象");
+            }
             return new PluginDescriptor(id, name, version, mainClass,
                     description == null ? "" : description,
-                    author == null ? "" : author);
+                    author == null ? "" : author, adminPage,
+                    adminTitle == null ? "" : adminTitle.trim(),
+                    adminIcon == null ? "" : adminIcon.trim());
         } catch (PluginException e) {
             throw e;
         } catch (Exception e) {
@@ -78,6 +98,18 @@ public record PluginDescriptor(String id, String name, String version, String ma
         String value = node.asText("").trim();
         if (required && value.isEmpty()) {
             throw new PluginException("插件描述字段不能为空: " + field);
+        }
+        return value;
+    }
+
+    private static String normalizeAdminPage(String raw) throws PluginException {
+        String value = raw.replace('\\', '/').trim();
+        while (value.startsWith("/")) {
+            value = value.substring(1);
+        }
+        if (value.isEmpty() || value.contains("..") || value.indexOf('\0') >= 0
+                || (!value.endsWith(".html") && !value.endsWith(".htm"))) {
+            throw new PluginException("插件 admin.page 必须是 JAR 内的 HTML 相对路径");
         }
         return value;
     }

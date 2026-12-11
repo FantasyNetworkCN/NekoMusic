@@ -35,7 +35,8 @@ public final class PluginManager {
     public record PluginInfo(String id, String name, String version, String description,
                              String author, String fileName, long size, Status status,
                              boolean enabled, String lastError, int hooks, int routes,
-                             String loadedAt) {
+                             String loadedAt, String adminPage, String adminTitle,
+                             String adminIcon) {
     }
 
     public record ManagerInfo(boolean instrumentationAvailable, String directory,
@@ -198,6 +199,43 @@ public final class PluginManager {
             return toInfo(plugin);
         } finally {
             mutationLock.unlock();
+        }
+    }
+
+    /**
+     * 读取插件后台页面资源。
+     *
+     * <p>资源范围限制在 {@code admin.page} 所在目录；调用方负责管理员鉴权。</p>
+     */
+    public byte[] readAdminResource(String id, String relativePath) throws PluginException {
+        ManagedPlugin plugin = require(id);
+        String entry = plugin.descriptor.adminPage();
+        if (entry == null || entry.isBlank() || !plugin.enabled) {
+            throw new PluginException("插件未提供后台页面");
+        }
+        int slash = entry.lastIndexOf('/');
+        String base = slash < 0 ? "" : entry.substring(0, slash + 1);
+        String normalized = relativePath == null || relativePath.isBlank() ? entry : relativePath;
+        normalized = normalized.replace('\\', '/');
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        if (normalized.isEmpty() || normalized.contains("..") || normalized.contains("\0")) {
+            throw new PluginException("插件资源路径非法");
+        }
+        String resource = base + normalized;
+        try (java.util.jar.JarFile jar = new java.util.jar.JarFile(plugin.jarPath.toFile())) {
+            java.util.jar.JarEntry jarEntry = jar.getJarEntry(resource);
+            if (jarEntry == null || jarEntry.isDirectory()) {
+                throw new PluginException("插件资源不存在");
+            }
+            try (java.io.InputStream in = jar.getInputStream(jarEntry)) {
+                return in.readNBytes(8 * 1024 * 1024 + 1);
+            }
+        } catch (PluginException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new PluginException("读取插件资源失败: " + e.getMessage(), e);
         }
     }
 
@@ -464,7 +502,9 @@ public final class PluginManager {
                 plugin.descriptor.version(), plugin.descriptor.description(),
                 plugin.descriptor.author(), plugin.jarPath.getFileName().toString(), size,
                 plugin.status, plugin.enabled, plugin.lastError, hooks, routes,
-                plugin.loadedAt == null ? "" : plugin.loadedAt);
+                plugin.loadedAt == null ? "" : plugin.loadedAt,
+                plugin.descriptor.adminPage(), plugin.descriptor.adminTitle(),
+                plugin.descriptor.adminIcon());
     }
 
     private static String safeFileName(String id, String version) {

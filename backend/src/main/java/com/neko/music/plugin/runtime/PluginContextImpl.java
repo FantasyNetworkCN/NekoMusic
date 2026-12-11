@@ -2,8 +2,10 @@ package com.neko.music.plugin.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neko.music.plugin.api.PluginContext;
+import com.neko.music.plugin.api.PluginAdmin;
 import com.neko.music.plugin.api.PluginEventBus;
 import com.neko.music.plugin.api.PluginHooks;
+import com.neko.music.plugin.api.PluginMusicIngest;
 import com.neko.music.plugin.api.PluginRoutes;
 import com.neko.music.plugin.api.PluginScheduler;
 import org.slf4j.Logger;
@@ -12,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.sql.DataSource;
+import com.neko.music.Main;
 
 final class PluginContextImpl implements PluginContext {
 
@@ -25,6 +28,8 @@ final class PluginContextImpl implements PluginContext {
     private final PluginRoutes routes;
     private final PluginScheduler scheduler;
     private final PluginEventBus events;
+    private final PluginAdmin admin;
+    private final PluginMusicIngest musicIngest;
 
     PluginContextImpl(String pluginId, Path dataDirectory, Logger logger, ObjectMapper objectMapper,
                       DataSource dataSource, ClassLoader classLoader, PluginResources resources,
@@ -39,6 +44,8 @@ final class PluginContextImpl implements PluginContext {
         this.routes = new PluginRoutesImpl(pluginId, resources.routeRegistry());
         this.scheduler = resources.scheduler();
         this.events = new PluginEventBusView(pluginId, logger, eventBus);
+        this.admin = new PluginAdminImpl();
+        this.musicIngest = new PluginMusicIngestImpl(Main.getAdminMusicIngestService(), dataDirectory, logger);
         try {
             Files.createDirectories(dataDirectory);
         } catch (IOException e) {
@@ -97,5 +104,15 @@ final class PluginContextImpl implements PluginContext {
     @Override
     public ClassLoader classLoader() {
         return classLoader;
+    }
+
+    @Override
+    public PluginAdmin admin() {
+        return admin;
+    }
+
+    @Override
+    public PluginMusicIngest musicIngest() {
+        return musicIngest;
     }
 }
