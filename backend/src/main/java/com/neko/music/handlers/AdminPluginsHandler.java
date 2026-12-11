@@ -7,6 +7,8 @@ import com.neko.music.plugin.api.PluginException;
 import com.neko.music.plugin.runtime.PluginManager;
 import com.neko.music.util.HttpResourceCache;
 import com.neko.music.util.PermissionHelper;
+import com.neko.music.util.RequestAuthUtil;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -171,12 +173,30 @@ public class AdminPluginsHandler extends ApiServlet {
                 return;
             }
             String effective = asset.isBlank() ? "index.html" : asset;
+            if (asset.isBlank()) {
+                rememberUiToken(request, response, id);
+            }
             response.setContentType(contentType(effective));
             response.setContentLength(bytes.length);
             response.getOutputStream().write(bytes);
         } catch (PluginException e) {
             sendErrorResponse(response, HttpServletResponse.SC_NOT_FOUND, e.getMessage());
         }
+    }
+
+    private static void rememberUiToken(HttpServletRequest request, HttpServletResponse response, String pluginId) {
+        String token = RequestAuthUtil.extractToken(request);
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        Cookie cookie = new Cookie("neko_plugin_ui_token", token);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(request.isSecure()
+                || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto")));
+        cookie.setPath(request.getContextPath() + "/api/admin/plugins/" + pluginId + "/ui/");
+        cookie.setMaxAge(300);
+        cookie.setAttribute("SameSite", "Strict");
+        response.addCookie(cookie);
     }
 
     private boolean authorize(HttpServletRequest request, HttpServletResponse response) throws IOException {

@@ -1,6 +1,7 @@
 package com.neko.music.util;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -18,10 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class RequestAuthUtilTest {
 
     private static HttpServletRequest request(String authorization, String tokenParam) {
+        return request(authorization, tokenParam, null);
+    }
+
+    private static HttpServletRequest request(String authorization, String tokenParam, Cookie[] cookies) {
         return (HttpServletRequest) Proxy.newProxyInstance(HttpServletRequest.class.getClassLoader(),
                 new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "getHeader" -> "Authorization".equals(args[0]) ? authorization : null;
                     case "getParameter" -> "token".equals(args[0]) ? tokenParam : null;
+                    case "getCookies" -> cookies;
                     default -> null;
                 });
     }
@@ -41,6 +47,14 @@ class RequestAuthUtilTest {
     void acceptsQueryToken() {
         assertEquals("fromQuery", RequestAuthUtil.extractToken(request(null, "fromQuery")));
         assertEquals("fromHeader", RequestAuthUtil.extractToken(request("fromHeader", "fromQuery")));
+    }
+
+    @Test
+    @DisplayName("插件后台静态子资源使用受限 Cookie 中的管理员令牌")
+    void acceptsPluginUiCookieFallback() {
+        Cookie[] cookies = {new Cookie("neko_plugin_ui_token", "fromCookie")};
+        assertEquals("fromCookie", RequestAuthUtil.extractToken(request(null, null, cookies)));
+        assertEquals("fromQuery", RequestAuthUtil.extractToken(request(null, "fromQuery", cookies)));
     }
 
     @Test

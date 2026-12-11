@@ -1,6 +1,7 @@
 package com.neko.music.util;
 
 import com.neko.music.Main;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -11,6 +12,9 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public final class RequestAuthUtil {
 
+    /** 仅用于插件后台页面静态子资源：由管理员页面入口下发，Path 限制在单个插件 ui/ 下。 */
+    private static final String PLUGIN_UI_TOKEN_COOKIE = "neko_plugin_ui_token";
+
     private RequestAuthUtil() {
     }
 
@@ -20,8 +24,24 @@ public final class RequestAuthUtil {
         if (raw == null || raw.isBlank()) {
             raw = request.getParameter("token");
         }
+        if (raw == null || raw.isBlank()) {
+            raw = pluginUiTokenCookie(request);
+        }
         String token = normalizeBearerToken(raw);
         return token.isEmpty() ? null : token;
+    }
+
+    private static String pluginUiTokenCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie cookie : cookies) {
+            if (PLUGIN_UI_TOKEN_COOKIE.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
     }
 
     /** 去掉可选 Bearer 前缀并 trim；空令牌返回空串。 */
