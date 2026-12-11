@@ -8,16 +8,18 @@
  * 注意：旧管理页的深色皮肤仍由 assets/main.css 的 .admin-layout 段统一覆盖，
  * 完整重制在迁移批次 5 进行。
  */
-import { ref, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AdminSidebar from '@/components/AdminSidebar.vue'
 import NIcon from '@/icons/NIcon.vue'
 import { logoutUserGlobally } from '@/api/session.js'
 import { clearAdminIdentity } from '@/api/adminAuth.js'
 
 const router = useRouter()
+const route = useRoute()
 const sidebarRef = ref(null)
 const adminInfo = ref({})
+const isPluginPage = computed(() => route.path.startsWith('/admin/plugin/'))
 
 function loadAdminInfo() {
   const stored = localStorage.getItem('adminInfo')
@@ -54,7 +56,7 @@ onUnmounted(() => {
   <div class="admin-layout">
     <AdminSidebar ref="sidebarRef" />
 
-    <div class="admin-main-content">
+    <div class="admin-main-content" :class="{ 'admin-main-content--plugin': isPluginPage }">
       <div class="admin-header">
         <button type="button" class="menu-toggle-btn" aria-label="打开菜单" @click="toggleSidebar">
           <NIcon name="menu" :size="24" />
@@ -65,7 +67,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="admin-content-wrapper">
+      <div class="admin-content-wrapper" :class="{ 'admin-content-wrapper--plugin': isPluginPage }">
         <RouterView />
       </div>
     </div>
@@ -156,6 +158,19 @@ onUnmounted(() => {
   min-height: 0;
   padding: 0 var(--n-space-5);
   overflow: auto;
+}
+
+.admin-main-content--plugin {
+  padding: var(--n-space-3);
+}
+
+.admin-main-content--plugin .admin-header {
+  margin-bottom: var(--n-space-3);
+}
+
+.admin-content-wrapper--plugin {
+  padding: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 900px) {
