@@ -440,7 +440,7 @@ const router = createRouter({
           }
         },
         {
-          path: 'plugins/:pluginId',
+          path: 'plugin/:pluginId',
           name: 'admin-plugin-page',
           component: () => import('@/views/admin/AdminPluginView.vue'),
           beforeEnter: adminGuard,

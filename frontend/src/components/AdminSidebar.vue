@@ -44,7 +44,7 @@ const loadPluginPages = async () => {
     pluginPages.value = (data.plugins || [])
       .filter((plugin) => plugin.enabled && plugin.adminPage)
       .map((plugin) => ({
-        to: `/admin/plugins/${encodeURIComponent(plugin.id)}`,
+        to: `/admin/plugin/${encodeURIComponent(plugin.id)}`,
         icon: plugin.adminIcon || 'puzzle',
         label: plugin.adminTitle || plugin.name || plugin.id
       }))
