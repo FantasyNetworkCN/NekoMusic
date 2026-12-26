@@ -41,26 +41,30 @@ import java.util.stream.Stream;
  * 人声 / 伴奏分离任务管理器。
  *
  * <p>GPU 工作进程数有限，HTTP 请求不直接占用模型：请求先进入有界队列，SSE 订阅任务事件，
- * 每完成一个 30 秒分片就提供两条可播放媒体 URL。整首完成后合并成完整 MP3，后续请求直接复用缓存。</p>
+ * 每完成一个分片就提供两条可播放媒体 URL。整首完成后合并成完整音轨，后续请求直接复用缓存。</p>
  */
 public final class MusicSeparationService {
-    public static final String VOCALS_FILE = "vocals-v1.mp3";
-    public static final String ACCOMPANIMENT_FILE = "accompaniment-v1.mp3";
+    // 由已有 JVM 工作脚本参数选择引擎，按编码隔离缓存。
+    private static final boolean HARMONY = Path.of(System.getProperty("neko.separation.worker", ""))
+            .endsWith("harmony_v3.py");
+    private static final String CHUNK_VERSION = HARMONY ? "v3" : "v1";
+    private static final String EXTENSION = HARMONY ? ".wav" : ".mp3";
+    public static final String VOCALS_FILE = "vocals-" + CHUNK_VERSION + EXTENSION;
+    public static final String ACCOMPANIMENT_FILE = "accompaniment-" + CHUNK_VERSION + EXTENSION;
 
     private static final Logger logger = LoggerFactory.getLogger(MusicSeparationService.class);
     private static final String MODEL = "htdemucs";
-    private static final String CHUNK_VERSION = "v1";
     private static final int MP3_BITRATE_KBPS = 320;
-    private static final double CHUNK_SECONDS = 30.0;
+    private static final double CHUNK_SECONDS = HARMONY ? 45.0 : 30.0;
     private static final double CONTEXT_SECONDS = 1.0;
     private static final int DEFAULT_WORKERS = 3;
     private static final int QUEUE_CAPACITY = 64;
     private static final long PROCESS_TIMEOUT_MINUTES = 30;
     private static final long COMPLETED_JOB_RETENTION_MINUTES = 10;
     private static final Pattern SOURCE_CHUNK_PATTERN =
-            Pattern.compile("(?:vocals|accompaniment)-\\d{3}\\.mp3");
+            Pattern.compile("(?:vocals|accompaniment)-\\d{3}" + Pattern.quote(EXTENSION));
     private static final Pattern STORED_CHUNK_PATTERN =
-            Pattern.compile("(?:vocals|accompaniment)-v1-\\d{3}\\.mp3");
+            Pattern.compile("(?:vocals|accompaniment)-" + CHUNK_VERSION + "-\\d{3}" + Pattern.quote(EXTENSION));
 
     private static final ConcurrentMap<Integer, Job> JOBS = new ConcurrentHashMap<>();
     private static final ThreadLocal<PersistentWorker> WORKERS = new ThreadLocal<>();
@@ -86,7 +90,10 @@ public final class MusicSeparationService {
         Path derivedDir = MusicAssetLocator.derivedDir(musicId).toAbsolutePath().normalize();
         Path vocals = derivedDir.resolve(VOCALS_FILE);
         Path accompaniment = derivedDir.resolve(ACCOMPANIMENT_FILE);
-        if (isUsableCache(vocals) && isUsableCache(accompaniment)) {
+        if (isUsableCache(vocals) && isUsableCache(accompaniment)
+                && (!HARMONY || (Files.size(vocals) == Files.size(accompaniment)
+                && Files.getLastModifiedTime(vocals).compareTo(Files.getLastModifiedTime(source)) >= 0
+                && Files.getLastModifiedTime(accompaniment).compareTo(Files.getLastModifiedTime(source)) >= 0))) {
             return Job.completed(musicId, new Result(vocals, accompaniment));
         }
 
@@ -164,10 +171,22 @@ public final class MusicSeparationService {
                 throw new IOException("人声伴奏分离分片数量不完整");
             }
 
-            Path mergedVocals = workDir.resolve("merged-vocals.mp3");
-            Path mergedAccompaniment = workDir.resolve("merged-accompaniment.mp3");
-            concatenate(vocalChunks, mergedVocals);
-            concatenate(accompanimentChunks, mergedAccompaniment);
+            Path mergedVocals;
+            Path mergedAccompaniment;
+            if (HARMONY) {
+                // 多个 WAV 文件头不能直接拼接。工作进程单独写出完整双轨。
+                mergedVocals = chunksDir.resolve("vocals.wav");
+                mergedAccompaniment = chunksDir.resolve("accompaniment.wav");
+                if (Files.size(mergedVocals) <= 44 || Files.size(mergedVocals) != Files.size(mergedAccompaniment)) {
+                    throw new IOException("人声伴奏浮点轨不完整");
+                }
+                Files.deleteIfExists(accompaniment);
+            } else {
+                mergedVocals = workDir.resolve("merged-vocals.mp3");
+                mergedAccompaniment = workDir.resolve("merged-accompaniment.mp3");
+                concatenate(vocalChunks, mergedVocals);
+                concatenate(accompanimentChunks, mergedAccompaniment);
+            }
             AtomicFiles.stageAndReplace(mergedVocals, vocals);
             AtomicFiles.stageAndReplace(mergedAccompaniment, accompaniment);
 
@@ -198,7 +217,7 @@ public final class MusicSeparationService {
     private static int runWorker(Job job, Path input, Path chunksDir, Path derivedDir)
             throws IOException {
         long startedNanos = System.nanoTime();
-        boolean fp16 = Main.getConfigManager() == null || Main.getConfigManager().isAudioSeparationFp16();
+        boolean fp16 = !HARMONY && (Main.getConfigManager() == null || Main.getConfigManager().isAudioSeparationFp16());
         int[] counters = {0, 0};
         JsonObject command = new JsonObject();
         command.addProperty("action", "separate");
@@ -269,7 +288,7 @@ public final class MusicSeparationService {
     }
 
     private static String chunkFileName(String stem, int index) {
-        return "%s-%s-%03d.mp3".formatted(stem, CHUNK_VERSION, index);
+        return "%s-%s-%03d".formatted(stem, CHUNK_VERSION, index) + EXTENSION;
     }
 
     private static List<Path> chunkFiles(Path derivedDir, String stem) throws IOException {
@@ -314,7 +333,7 @@ public final class MusicSeparationService {
                 "-vn",
                 "-ac", "2",
                 "-ar", "44100",
-                "-c:a", "pcm_s16le",
+                "-c:a", HARMONY ? "pcm_f32le" : "pcm_s16le",
                 target.toString());
         pb.redirectErrorStream(true);
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
@@ -414,7 +433,7 @@ public final class MusicSeparationService {
             Path script = configuredScript == null || configuredScript.isBlank()
                     ? extractWorkerScript()
                     : Path.of(configuredScript);
-            boolean fp16 = Main.getConfigManager() == null || Main.getConfigManager().isAudioSeparationFp16();
+            boolean fp16 = !HARMONY && (Main.getConfigManager() == null || Main.getConfigManager().isAudioSeparationFp16());
             String wanted = python + "\n" + script + "\n" + fp16;
             if (process != null && process.isAlive() && wanted.equals(fingerprint)) {
                 return;
