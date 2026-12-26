@@ -4,6 +4,7 @@ import { versions, searchDelay } from '../utils/searchDisplay.js'
 
 export function useSearchSuggestions(getToken) {
   const searchResults = ref([])
+  const displayedQuery = ref('')
   const suggestionState = ref('idle')
   const suggestions = computed(() => versions(searchResults.value).map(group => ({
     ...group.primary, versionCount: group.rows.length,
@@ -11,12 +12,17 @@ export function useSearchSuggestions(getToken) {
   let debounceTimer = null
   let suggestionController = null
 
-  // 关键词一变化就失效，不能等到下一次防抖结束才丢弃旧结果。
-  function cancelSuggestions() {
+  // 中止网络请求与清空面板分开，输入期间保留上一批结果及其高亮词。
+  function stopRequest() {
     clearTimeout(debounceTimer)
     debounceTimer = null
     suggestionController?.abort()
     suggestionController = null
+  }
+
+  function cancelSuggestions() {
+    stopRequest()
+    displayedQuery.value = ''
     searchResults.value = []
     suggestionState.value = 'idle'
   }
@@ -40,6 +46,7 @@ export function useSearchSuggestions(getToken) {
       if (signal.aborted) return
       if (response.ok && data.success && Array.isArray(data.results)) {
         suggestionState.value = data.results.length ? 'done' : 'empty'
+        displayedQuery.value = query.trim()
         searchResults.value = data.results
       } else suggestionState.value = 'error'
     } catch {
@@ -49,12 +56,16 @@ export function useSearchSuggestions(getToken) {
     }
   }
 
-  function onSearchInput(query) {
-    cancelSuggestions()
-    if (!query.trim()) return
+  function beginRefresh() {
+    stopRequest()
     suggestionState.value = 'loading'
+  }
+
+  function onSearchInput(query) {
+    if (!query.trim()) return cancelSuggestions()
+    beginRefresh()
     debounceTimer = setTimeout(() => fetchSearchResults(query), searchDelay(query))
   }
 
-  return { suggestionState, suggestions, cancelSuggestions, onSearchInput }
+  return { suggestionState, suggestions, displayedQuery, beginRefresh, cancelSuggestions, onSearchInput }
 }

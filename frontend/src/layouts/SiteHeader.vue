@@ -10,7 +10,7 @@
  *  - 选中搜索结果：直接播放（经 usePlaybackBridge），不再自动跳播放页
  *  - 回车：跳 /search?q=...（查询词走查询串，避免 / 被编码成 %2F 被 Jetty 400）
  */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { openAuthDialog } from '@/composables/useAuthDialog'
 import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
@@ -37,8 +37,22 @@ const router = useRouter()
 
 const searchQuery = ref('')
 const searchRoot = ref(null)
-const { suggestionState, suggestions, cancelSuggestions, onSearchInput } =
+const searchPanel = ref(null)
+const { suggestionState, suggestions, displayedQuery, beginRefresh, cancelSuggestions, onSearchInput } =
   useSearchSuggestions(() => localStorage.getItem('userToken'))
+
+watch(suggestions, () => {
+  if (searchPanel.value) searchPanel.value.scrollTop = 0
+}, { flush: 'post' })
+
+function onCompositionEnd(event) {
+  // 选字取消时 v-model 可能没有变化，仍需退出等待状态。
+  if (suggestionState.value === 'loading') onSearchInput(event.target.value)
+}
+
+function onSearchEscape(event) {
+  if (!event.isComposing && event.keyCode !== 229) cancelSuggestions()
+}
 
 const isLoggedIn = ref(false)
 const user = ref(null)
@@ -133,7 +147,7 @@ function selectResult(result) {
   // 而不是被强制切走当前页面。需要看详情时点播放条封面即可。
   // 把下拉里的整份结果作为播放队列，从被点的位置开始，
   // 这样「下一首 / 上一首」能在这批搜索结果里正常切换。
-  if (result.playable === false) return
+  if (suggestionState.value !== 'done' || result.playable === false) return
   const list = suggestions.value.filter(row => row.playable !== false)
   const index = list.findIndex((item) => String(item?.id) === String(result?.id))
   if (list.length) playTracks(list, index >= 0 ? index : 0)
@@ -219,13 +233,17 @@ onUnmounted(() => {
           :placeholder="$t('nav.searchPlaceholder')"
           clearable
           @update:model-value="onSearchInput"
-          @compositionstart="cancelSuggestions"
+          @compositionstart="beginRefresh"
+          @compositionend="onCompositionEnd"
           @keydown.enter="performSearch"
-          @keydown.esc="cancelSuggestions"
+          @keydown.esc="onSearchEscape"
         />
 
-        <div v-if="suggestionState !== 'idle'" class="search-panel" @keydown.esc="cancelSuggestions">
-          <div v-if="suggestionState !== 'done'" class="search-feedback" role="status">
+        <div v-if="suggestionState !== 'idle'" ref="searchPanel" class="search-panel"
+          :aria-busy="suggestionState === 'loading'" @keydown.esc="onSearchEscape">
+          <div v-if="suggestionState !== 'done'" class="search-feedback"
+            :class="{ 'search-feedback--refresh': suggestions.length && suggestionState === 'loading' }"
+            role="status">
             <span v-if="suggestionState === 'loading'">{{ $t('common.loading') }}</span>
             <span v-else-if="suggestionState === 'empty'">{{ $t('search.noTracks') }}</span>
             <template v-else>
@@ -235,7 +253,7 @@ onUnmounted(() => {
           </div>
           <button
             v-for="result in suggestions"
-            :disabled="result.playable === false"
+            :disabled="suggestionState !== 'done' || result.playable === false"
             :key="result.id"
             type="button"
             class="search-panel__item"
@@ -250,7 +268,7 @@ onUnmounted(() => {
             />
             <span class="search-panel__info">
               <span class="search-panel__title">
-                <SearchText class="search-panel__title-text" :text="result.title" :query="searchQuery" :initials="result.matchKind === 'initials'" />
+                <SearchText class="search-panel__title-text" :text="result.title" :query="displayedQuery" :initials="result.matchKind === 'initials'" />
                 <small v-if="result.versionCount > 1">×{{ result.versionCount }}</small>
                 <NowPlayingTag v-if="isCurrentMusic(result.id)" />
                 <NIcon v-if="result.lrc" name="file-text" :size="13" class="search-panel__lyric" />
@@ -416,8 +434,31 @@ onUnmounted(() => {
 }
 
 .search-feedback { padding: var(--n-space-3); color: var(--n-text-muted); }
+.search-feedback--refresh {
+  position: sticky;
+  top: 0;
+  height: 0;
+  padding: 0;
+  text-align: right;
+  pointer-events: none;
+  z-index: 1;
+}
+.search-feedback--refresh span {
+  padding: var(--n-space-1) var(--n-space-2);
+  background: var(--n-surface-strong);
+  border-radius: var(--n-radius-sm);
+  font-size: var(--n-text-xs);
+}
 .match-kind { color: var(--n-accent-strong); font-size: var(--n-text-xs); }
-.search-panel__item:disabled { opacity: 0.6; cursor: not-allowed; }
+.search-panel__item:disabled { cursor: not-allowed; }
+.search-panel[aria-busy="false"] .search-panel__item:disabled { opacity: 0.6; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .search-panel__item { animation: suggestion-in 130ms ease-out; }
+}
+@keyframes suggestion-in {
+  from { opacity: 0.65; }
+}
 
 .search-panel {
   position: absolute;
@@ -425,7 +466,7 @@ onUnmounted(() => {
   left: 0;
   right: 0;
   z-index: var(--n-z-overlay);
-  max-height: 340px;
+  max-height: min(340px, 55dvh);
   overflow-y: auto;
   padding: var(--n-space-1);
   border: 1px solid var(--n-line);
