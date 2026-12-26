@@ -36,7 +36,7 @@ public final class ServletProbe extends MusicSearchHandler {
             + "expected_shape,actual_shape,expected_first_id,actual_first_id,expected_title,actual_title,"
             + "result_count,valid_rows,actual_ids,status";
 
-    private static HttpServletRequest request(byte[] body) {
+    static HttpServletRequest request(byte[] body) {
         var bytes = new ByteArrayInputStream(body);
         var input = new ServletInputStream() {
             @Override public int read() { return bytes.read(); }
@@ -57,7 +57,7 @@ public final class ServletProbe extends MusicSearchHandler {
                 });
     }
 
-    private static final class Capture {
+    static final class Capture {
         int http;
         String type = "";
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -66,6 +66,7 @@ public final class ServletProbe extends MusicSearchHandler {
         HttpServletResponse response() {
             return (HttpServletResponse) Proxy.newProxyInstance(ServletProbe.class.getClassLoader(),
                     new Class<?>[]{HttpServletResponse.class}, (proxy, method, args) -> switch (method.getName()) {
+                        case "setHeader" -> null;
                         case "setStatus" -> { http = (int) args[0]; yield null; }
                         case "setContentType" -> { type = (String) args[0]; yield null; }
                         case "getWriter" -> writer;

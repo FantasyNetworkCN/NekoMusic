@@ -173,7 +173,7 @@ watch(authToken, (token) => {
             <NowPlayingTag v-if="isCurrentMusic(music.id)" />
             <QualityBadge :quality="music.maxQuality" />
           </span>
-          <span class="row__artist">{{ $t('nav.searchComposer', { artist: music.artist }) }}</span>
+          <span class="row__artist">{{ $t('nav.searchArtist', { artist: music.artist }) }}</span>
           <span class="row__album">{{ $t('nav.searchAlbum', { album: music.album || $t('common.unknownAlbum') }) }}</span>
         </button>
         <div class="row__actions">

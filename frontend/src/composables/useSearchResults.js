@@ -1,102 +1,117 @@
 import { computed, reactive, ref, watch } from 'vue'
 import API_CONFIG from '../config/apiConfig.js'
 
-async function search(endpoint, query, signal, getToken) {
+async function search(input, signal, getToken) {
+  const playlist = input.view === 'playlists'
   const headers = { 'Content-Type': 'application/json' }
-  const token = endpoint === 'playlists' ? null : getToken()
+  const token = playlist ? null : getToken()
   if (token) headers.Authorization = token
-
+  const endpoint = playlist ? 'playlists' : 'music'
   const response = await fetch(`${API_CONFIG.BASE_URL}/api/${endpoint}/search`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ query }),
-    signal,
+    method: 'POST', headers, signal,
+    body: JSON.stringify(playlist ? { query: input.query } : input),
   })
-  if (!response.ok) throw new Error(`搜索请求失败（HTTP ${response.status}）`)
+  if (!response.ok) throw new Error(`搜索失败（HTTP ${response.status}）`)
   const data = await response.json()
-
-  if (endpoint === 'music') {
-    // 单曲正常未命中时，服务端返回 HTTP 200、success=false、results=null。
-    if (Array.isArray(data.results)) return data.results
-    if (data.success === false && data.results == null) return []
-  } else if (endpoint === 'playlists') {
-    if (data.success && Array.isArray(data.results)) return data.results
-  } else if (data.success && typeof data.artist?.name === 'string') {
-    const { name, musicCount, musicList } = data.artist
-    const tracks = Array.isArray(musicList) ? musicList : []
-    return {
-      name: name.trim(),
-      musicCount: typeof musicCount === 'number' && musicCount >= 0 ? musicCount : tracks.length,
-      musicList: tracks,
-    }
-  }
-  throw new Error('搜索响应格式异常')
+  if (!data.success || !Array.isArray(data.results)) throw new Error('搜索响应格式异常')
+  return data
 }
 
-const emptyArtist = () => ({ name: '', musicCount: 0, musicList: [] })
+const views = { tracks: 'tracks', playlists: 'playlists', artist: 'artists', albums: 'albums' }
+const keys = Object.keys(views)
+const empty = () => ({ rows: [], next: null, busy: false, failed: false })
 
 export function useSearchResults(searchQuery, getToken) {
-  const musicResults = ref([])
-  const playlistResults = ref([])
-  const artistPayload = ref(emptyArtist())
-  const status = reactive({ tracks: 'idle', playlists: 'idle', artist: 'idle' })
+  const pages = reactive(Object.fromEntries(keys.map(k => [k, empty()])))
+  const status = reactive(Object.fromEntries(keys.map(k => [k, 'idle'])))
   const selectedTab = ref('')
+  const selectedGroup = ref(null)
+  const detail = reactive(empty())
+  const musicResults = computed(() => pages.tracks.rows)
+  const playlistResults = computed(() => pages.playlists.rows)
+  const hasAnyResults = computed(() => keys.some(k => pages[k].rows.length))
+  const searchLoading = computed(() => status.tracks === 'loading'
+    || (!hasAnyResults.value && Object.values(status).includes('loading')))
+  const searchFailed = computed(() => !hasAnyResults.value && !searchLoading.value
+    && Object.values(status).includes('error'))
+  const tab = computed(() => selectedTab.value || keys.find(k => pages[k].rows.length) || 'tracks')
+  const current = computed(() => selectedGroup.value ? detail : pages[tab.value])
+  let round, selection
 
-  const hasAnyResults = computed(() =>
-    Boolean(musicResults.value.length || playlistResults.value.length || artistPayload.value.name)
-  )
-  // 有单曲就先展示。没有单曲时，等其余分类有结果或全部结束再决定是否显示空态。
-  const searchLoading = computed(() =>
-    status.tracks === 'loading' || (!hasAnyResults.value && Object.values(status).includes('loading'))
-  )
-  const searchFailed = computed(() =>
-    !hasAnyResults.value && !searchLoading.value && Object.values(status).includes('error')
-  )
-  const tab = computed(() => {
-    if (selectedTab.value) return selectedTab.value
-    if (musicResults.value.length) return 'tracks'
-    if (playlistResults.value.length) return 'playlists'
-    return artistPayload.value.name ? 'artist' : 'tracks'
-  })
+  function selectTab(key) {
+    selection?.abort()
+    selectedGroup.value = null
+    selectedTab.value = key
+    Object.assign(detail, empty())
+  }
 
-  watch(searchQuery, (query, _, onCleanup) => {
-    musicResults.value = []
-    playlistResults.value = []
-    artistPayload.value = emptyArtist()
-    selectedTab.value = ''
-    if (!query || query === 'undefined') {
-      status.tracks = 'idle'
-      status.playlists = 'idle'
-      status.artist = 'idle'
-      return
+  async function load(key, append = false) {
+    const group = selectedGroup.value
+    const page = group ? detail : pages[key]
+    if (page.busy || (append && page.next == null)) return
+    const { signal } = group ? selection : round
+    const input = { query: searchQuery.value, view: views[key] }
+    if (group) {
+      input.view = key === 'artist' ? 'artistTracks' : 'albumTracks'
+      input.query = group.name
+      input.artist = group.artist
+    } else if (append && key === 'tracks') {
+      input.view = 'more'
+      input.skip = page.rows.slice(0, 50).map(row => row.id)
     }
-
-    // 每一轮独享信号。换词、清空或卸载都会使旧轮失效，包括再次搜索同一个词。
-    const controller = new AbortController()
-    const { signal } = controller
-    onCleanup(() => controller.abort())
-
-    async function load(key, endpoint, target) {
-      status[key] = 'loading'
-      try {
-        const result = await search(endpoint, query, signal, getToken)
-        if (signal.aborted) return
-        target.value = result
-        status[key] = 'done'
-      } catch (error) {
-        if (signal.aborted) return
-        status[key] = 'error'
-        console.error(`搜索失败（${key}）:`, error)
-      }
+    if (append) input.cursor = page.next
+    page.busy = true
+    page.failed = false
+    if (!group && !append) status[key] = 'loading'
+    try {
+      const data = await search(input, signal, getToken)
+      if (signal.aborted) return
+      if (append) {
+        const identity = row => row.id ?? JSON.stringify([row.name, row.artist])
+        const seen = new Set(page.rows.map(identity))
+        page.rows.push(...data.results.filter(row => !seen.has(identity(row))))
+      } else page.rows = data.results
+      page.next = data.next ?? null
+      if (!group) status[key] = 'done'
+    } catch (err) {
+      if (signal.aborted) return
+      page.failed = true
+      if (!group && !append) status[key] = 'error'
+      console.error('搜索失败', err)
+    } finally {
+      if (!signal.aborted) page.busy = false
     }
+  }
 
-    load('tracks', 'music', musicResults)
-    load('playlists', 'playlists', playlistResults)
-    load('artist', 'artists', artistPayload)
+  function openGroup(group) {
+    const key = tab.value
+    selectTab(key)
+    selectedGroup.value = group
+    selection = new AbortController()
+    load(key)
+  }
+
+  const retry = () => load(tab.value, current.value.next != null)
+  const loadMore = () => load(tab.value, true)
+  const reload = ref(0)
+  const retryAll = () => { reload.value++ }
+
+  watch([searchQuery, reload], ([query], _, onCleanup) => {
+    selectTab('')
+    for (const k of keys) {
+      Object.assign(pages[k], empty())
+      status[k] = 'idle'
+    }
+    if (!query || query === 'undefined') return
+    round = new AbortController()
+    onCleanup(() => {
+      round.abort()
+      selection?.abort()
+    })
+    keys.forEach(k => load(k))
   }, { immediate: true })
 
-  return {
-    musicResults, playlistResults, artistPayload, status, tab, selectedTab,
-    hasAnyResults, searchLoading, searchFailed,
-  }
+  return { musicResults, playlistResults, status, tab, selectedTab, pages, current,
+    selectedGroup, selectTab, openGroup, retry, retryAll, loadMore,
+    hasAnyResults, searchLoading, searchFailed }
 }

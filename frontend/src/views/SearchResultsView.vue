@@ -1,18 +1,8 @@
 <script setup>
-/**
- * SearchResultsView —— 搜索结果
- * ------------------------------------------------------------
- * 排布参考主流音乐 App：查询标题 + 标签页（单曲 / 歌单 / 艺人），
- * 取代原先的三栏并排。（原三栏在窄屏与结果不均衡时体验很差）
- *
- * 数据契约（保持不变）：
- *  - POST /api/music/search    -> results[]
- *  - POST /api/playlists/search -> results[]
- *  - POST /api/artists/search  -> artist{name,musicCount,musicList}
- *  - 收藏：GET/POST/DELETE /api/user/favorites（Authorization: 裸 userToken）
- *  - 播放：经 usePlaybackBridge 起播；点单曲以搜索结果整份列表为播放队列
- */
-import { ref, onMounted, computed } from 'vue'
+// 单曲、歌单、艺人及专辑独立请求。分组详情和列表续查沿用当前播放权限。
+import SearchText from '@/components/SearchText.vue'
+import { versions } from '@/utils/searchDisplay.js'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
 import { resolveMediaUrl } from '@/utils/mediaUrl.js'
@@ -47,36 +37,40 @@ const searchQuery = computed(() => {
 })
 
 const {
-  musicResults, playlistResults, artistPayload, status, tab, selectedTab,
+  musicResults, playlistResults, tab, pages, current, selectedGroup,
+  selectTab, openGroup, retry, retryAll, loadMore,
   hasAnyResults, searchLoading, searchFailed,
 } = useSearchResults(searchQuery, getToken)
 
-const artistTracks = computed(() => artistPayload.value.musicList)
-const artistTrackCount = computed(() => artistPayload.value.musicCount)
-
+const expanded = ref(new Set())
+watch(searchQuery, () => expanded.value.clear())
+function toggleVersions(key) {
+  if (expanded.value.has(key)) expanded.value.delete(key)
+  else expanded.value.add(key)
+}
+const grouped = computed(() => versions(musicResults.value))
+const visibleRows = computed(() => {
+  if (selectedGroup.value) return current.value.rows.map(result => ({ result }))
+  return grouped.value.flatMap(group => {
+    const others = expanded.value.has(group.key)
+      ? group.rows.filter(row => row.id !== group.primary.id).map(result => ({ result, alternate: true }))
+      : []
+    return [{ result: group.primary, group }, ...others]
+  })
+})
+const queue = computed(() => visibleRows.value.map(row => row.result))
+function durationText(seconds) {
+  if (!seconds) return ''
+  return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+}
 const tabs = computed(() => [
   { key: 'tracks', label: t('search.tabTracks'), icon: 'music', count: musicResults.value.length },
   { key: 'playlists', label: t('search.tabPlaylists'), icon: 'list-music', count: playlistResults.value.length },
-  { key: 'artist', label: t('search.tabArtist'), icon: 'mic-2', count: artistPayload.value.name ? artistTrackCount.value : 0 },
+  { key: 'artist', label: t('search.tabArtist'), icon: 'mic-2', count: pages.artist.rows.length },
+  { key: 'albums', label: t('search.albums'), icon: 'music', count: pages.albums.rows.length },
 ])
 
 const goPlaylist = (pl) => router.push(`/playlist/${pl.id}`)
-
-/** 艺人搜索返回的曲目字段与单曲接口略有差异，统一成播放器/收藏可用的形状 */
-function normalizeTrack(m) {
-  const fileFormat = m.fileFormat ?? m.file_format ?? 'mp3'
-  return {
-    id: m.id,
-    title: m.title,
-    artist: m.artist,
-    album: m.album ?? '',
-    duration: m.duration ?? 0,
-    fileFormat,
-    filename: m.filename ?? `${m.title}.${fileFormat}`,
-    coverPath: m.coverPath,
-    playable: m.playable !== false,
-  }
-}
 
 const playlistCoverUrl = (pl) => {
   const u = pl.firstMusicCover
@@ -254,7 +248,7 @@ onMounted(fetchFavorites)
       :aria-label="$t('search.searching')"
     >
       <div class="tabs" aria-hidden="true">
-        <span v-for="i in 3" :key="i" class="tabs__btn search-skeleton__tab">
+        <span v-for="i in 4" :key="i" class="tabs__btn search-skeleton__tab">
           <NSkeleton width="16" height="16" radius="4" />
           <NSkeleton :width="i === 1 ? 40 : 32" height="12" />
           <NSkeleton width="20" height="20" radius="6" />
@@ -291,6 +285,7 @@ onMounted(fetchFavorites)
 
     <NCard v-else-if="searchFailed" pad="lg" class="empty">
       <h2 class="empty__title">{{ $t('search.failed') }}</h2>
+      <NButton @click="retryAll">{{ $t('search.retry') }}</NButton>
     </NCard>
 
     <!-- 无结果 -->
@@ -315,22 +310,25 @@ onMounted(fetchFavorites)
           class="tabs__btn"
           :class="{ 'tabs__btn--active': tab === t.key }"
           :aria-selected="tab === t.key"
-          @click="selectedTab = t.key"
+          @click="selectTab(t.key)"
         >
           <NIcon :name="t.icon" :size="16" />
           <span>{{ t.label }}</span>
-          <span class="tabs__count">{{ t.count }}</span>
+          <span class="tabs__count">{{ t.count }}{{ pages[t.key].next != null && t.key !== 'tracks' ? '+' : '' }}</span>
         </button>
       </div>
 
-      <p v-if="status[tab] === 'loading'" class="list__empty" role="status">{{ $t('common.loading') }}</p>
-      <p v-else-if="status[tab] === 'error'" class="list__empty">{{ $t('search.failed') }}</p>
-
-      <!-- 单曲 -->
-      <div v-else-if="tab === 'tracks'" class="list">
-        <p v-if="!musicResults.length" class="list__empty">{{ $t('search.noTracks') }}</p>
+      <NButton v-if="selectedGroup" variant="secondary" @click="selectTab(tab)">
+        ← {{ selectedGroup.name }} {{ selectedGroup.artist }}
+      </NButton>
+      <p v-if="current.busy && !current.rows.length" class="list__empty" role="status">{{ $t('common.loading') }}</p>
+      <p v-else-if="current.failed && !current.rows.length" class="list__empty">
+        {{ $t('search.failed') }} <NButton @click="retry">{{ $t('search.retry') }}</NButton>
+      </p>
+      <div v-else-if="tab === 'tracks' || selectedGroup" class="list">
+        <p v-if="!current.rows.length" class="list__empty">{{ $t('search.noTracks') }}</p>
         <article
-          v-for="result in musicResults"
+          v-for="{ result, group, alternate } in visibleRows"
           v-else
           :key="'m-' + result.id"
           class="row"
@@ -348,10 +346,10 @@ onMounted(fetchFavorites)
             type="button"
             class="row__info"
             :aria-label="$t('home.playAria', { title: result.title })"
-            @click="playFromResult(result, musicResults)"
+            @click="playFromResult(result, queue)"
           >
             <span class="row__title">
-              <span class="row__title-text">{{ result.title }}</span>
+              <SearchText class="row__title-text" :text="result.title" :query="searchQuery" :initials="result.matchKind === 'initials'" />
               <NowPlayingTag v-if="isCurrentMusic(result.id)" />
               <QualityBadge :quality="result.maxQuality" />
               <span v-if="result.playable === false" class="row__restricted">{{ $t('player.notPlayable') }}</span>
@@ -359,14 +357,21 @@ onMounted(fetchFavorites)
             </span>
             <span class="row__meta">{{ result.artist }}</span>
             <span class="row__sub">{{ result.album || $t('common.unknownAlbum') }}</span>
+            <span v-if="result.matchKind" class="match-kind">{{ $t('search.reason.' + result.matchKind) }}</span>
+            <SearchText v-if="result.excerpt" class="excerpt" :text="result.excerpt" :query="searchQuery" />
+            <span v-if="alternate || group?.rows.length > 1" class="row__sub">#{{ result.id }} · {{ durationText(result.duration) }}</span>
           </button>
+          <NButton v-if="group?.rows.length > 1" size="sm" variant="secondary"
+            :aria-expanded="expanded.has(group.key)" @click="toggleVersions(group.key)">
+            {{ expanded.has(group.key) ? $t('search.collapse') : $t('search.versions', { count: group.rows.length }) }}
+          </NButton>
           <div class="row__actions">
             <NButton
               size="sm"
               :variant="isCurrentMusic(result.id) ? 'primary' : 'secondary'"
               :icon="isCurrentMusic(result.id) ? 'volume-2' : 'play'"
               :title="isCurrentMusic(result.id) ? $t('nowPlaying.label') : $t('track.play')"
-              @click="playFromResult(result, musicResults)"
+              @click="playFromResult(result, queue)"
             />
             <NButton
               size="sm"
@@ -406,75 +411,34 @@ onMounted(fetchFavorites)
       </div>
 
       <!-- 艺人 -->
-      <div v-else class="artist">
-        <template v-if="artistPayload.name">
-          <header class="artist__head">
-            <span class="artist__avatar"><NIcon name="mic-2" :size="22" /></span>
-            <div>
-              <h2 class="artist__name">{{ artistPayload.name }}</h2>
-              <p class="artist__meta">{{ $t('track.artistWorks', { count: artistTrackCount }) }}</p>
-            </div>
-          </header>
-
-          <div class="list">
-            <p v-if="!artistTracks.length" class="list__empty">{{ $t('search.noArtistTracks') }}</p>
-            <article
-              v-for="result in artistTracks"
-              v-else
-              :key="'a-' + result.id"
-              class="row"
-              :class="{ 'row--disabled': result.playable === false }"
-            >
-              <img
-                :src="trackCoverUrl(result)"
-                :alt="result.title"
-                class="row__cover"
-                loading="lazy"
-                decoding="async"
-                @error="handleImageError"
-              />
-              <button
-                type="button"
-                class="row__info"
-                :aria-label="$t('home.playAria', { title: result.title })"
-                @click="playFromResult(result, artistTracks)"
-              >
-                <span class="row__title">
-                  <span class="row__title-text">{{ result.title }}</span>
-                  <QualityBadge :quality="result.maxQuality" />
-                  <span v-if="result.playable === false" class="row__restricted">{{ $t('player.notPlayable') }}</span>
-                </span>
-                <span class="row__meta">{{ result.artist }}</span>
-                <span class="row__sub">{{ result.album || $t('common.unknownAlbum') }}</span>
-              </button>
-              <div class="row__actions">
-                <NButton
-                  size="sm"
-                  variant="secondary"
-                  icon="play"
-                  :title="$t('track.play')"
-                  @click="playFromResult(result, artistTracks)"
-                />
-                <NButton
-                  size="sm"
-                  :variant="isFavorite(result.id) ? 'primary' : 'secondary'"
-                  icon="heart"
-                  :title="isFavorite(result.id) ? $t('track.unfavorite') : $t('track.favorite')"
-                  @click="toggleFavorite(normalizeTrack(result))"
-                />
-                <NButton size="sm" variant="secondary" icon="download" :title="$t('track.download')" @click="downloadMusic(normalizeTrack(result))" />
-              </div>
-            </article>
-          </div>
-        </template>
-
-        <p v-else class="list__empty">{{ $t('search.noArtists') }}</p>
+      <div v-else class="list">
+        <p v-if="!current.rows.length" class="list__empty">{{ $t(tab === 'albums' ? 'search.noAlbums' : 'search.noArtists') }}</p>
+        <article v-for="item in current.rows" :key="JSON.stringify([item.name, item.artist])" class="row">
+          <button type="button" class="row__info" @click="openGroup(item)">
+            <SearchText class="row__title" :text="item.name" :query="searchQuery" />
+            <span v-if="item.artist" class="row__meta">{{ item.artist }}</span>
+            <span class="row__sub">{{ $t('track.songCount', { count: item.musicCount }) }}</span>
+          </button>
+          <NButton variant="secondary" size="sm" @click="openGroup(item)">{{ $t('track.open') }}</NButton>
+        </article>
+      </div>
+      <div v-if="current.next != null" class="more">
+        <span v-if="tab === 'tracks'">{{ $t('search.continuation') }}</span>
+        <span v-if="current.failed" role="status">{{ $t('search.failed') }}</span>
+        <NButton :disabled="current.busy" @click="loadMore">
+          {{ $t(current.busy ? 'common.loading' : current.failed ? 'search.retry' : 'search.more') }}
+        </NButton>
       </div>
     </template>
   </PageShell>
 </template>
 
 <style scoped>
+.match-kind { color: var(--n-accent-strong); font-size: var(--n-text-xs); }
+.excerpt { color: var(--n-text-muted); overflow-wrap: anywhere; font-size: var(--n-text-sm); }
+.more { display: flex; flex-wrap: wrap; gap: var(--n-space-2); justify-content: center;
+  align-items: center; margin-block: var(--n-space-4); font-size: var(--n-text-sm); }
+
 .head {
   margin-bottom: var(--n-space-6);
 }
@@ -546,7 +510,8 @@ onMounted(fetchFavorites)
 /* 手机竖屏：改为均分收缩，避免出现「不易发现的横向滚动」 */
 @media (max-width: 560px) {
   .tabs {
-    overflow-x: visible;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .tabs__btn {
@@ -721,37 +686,6 @@ onMounted(fetchFavorites)
 }
 
 /* ===== 艺人 ===== */
-.artist__head {
-  display: flex;
-  align-items: center;
-  gap: var(--n-space-4);
-  margin-bottom: var(--n-space-5);
-}
-
-.artist__avatar {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--n-radius);
-  background: var(--n-accent-soft);
-  color: var(--n-accent-strong);
-  flex: none;
-}
-
-.artist__name {
-  margin: 0;
-  font-size: var(--n-text-xl);
-  font-weight: var(--n-weight-semibold);
-  letter-spacing: -0.02em;
-}
-
-.artist__meta {
-  margin: 2px 0 0;
-  color: var(--n-text-muted);
-  font-size: var(--n-text-sm);
-}
-
 @media (max-width: 560px) {
   .row {
     flex-wrap: wrap;

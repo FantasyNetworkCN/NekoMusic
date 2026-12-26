@@ -183,4 +183,20 @@ class TitleIndexTest {
     private static List<Integer> ids(Connection db, String query) throws SQLException {
         return TitleIndex.lookup(db, query).stream().map(TitleIndex.Hit::id).toList();
     }
+
+    @Test
+    void oneMissingWordKeepsOrderAndExactPriority() throws Exception {
+        try (Connection db = DriverManager.getConnection("jdbc:sqlite::memory:")) {
+            TitleIndex.create(db, true);
+            TitleIndex.put(db, 1, 1, "Rage Your Dream", true);
+            TitleIndex.put(db, 2, 2, "Dream Your Rage", true);
+            TitleIndex.put(db, 3, 3, "Rage Your Dreams", true);
+            assertEquals(List.of(1), ids(db, "Rager Dream"));
+            assertTrue(TitleIndex.omittedWord("keep moving", "keep on moving"));
+            assertFalse(TitleIndex.omittedWord("1234 5678", "1234 and 5678"));
+            assertFalse(TitleIndex.omittedWord("keep moving", "keep on slowly moving"));
+            TitleIndex.put(db, 4, 4, "Rager Dream", true);
+            assertEquals(4, ids(db, "Rager Dream").getFirst());
+        }
+    }
 }

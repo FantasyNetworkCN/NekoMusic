@@ -1,0 +1,46 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setImmediate as flush } from 'node:timers/promises'
+import { useSearchSuggestions } from '../src/composables/useSearchSuggestions.js'
+
+test('下拉防抖、取消、迟到响应、错误、重试与空态', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = []
+  t.mock.method(globalThis, 'fetch', (_, options) => new Promise((resolve, reject) => {
+    pending.push({ options, resolve, reject })
+  }))
+  const { onSearchInput, cancelSuggestions, suggestions, suggestionState } = useSearchSuggestions(() => 'test')
+  onSearchInput('周')
+  t.mock.timers.tick(200)
+  onSearchInput('RYD')
+  assert.equal(suggestionState.value, 'loading')
+  t.mock.timers.tick(159)
+  assert.equal(pending.length, 0)
+  t.mock.timers.tick(1)
+  assert.equal(pending[0].options.headers.Authorization, 'test')
+  assert.deepEqual(JSON.parse(pending[0].options.body), { query: 'RYD', view: 'suggest' })
+  onSearchInput('520')
+  assert.ok(pending[0].options.signal.aborted)
+  t.mock.timers.tick(160)
+  pending[1].reject(new Error('offline'))
+  await flush()
+  assert.equal(suggestionState.value, 'error')
+  onSearchInput('520')
+  t.mock.timers.tick(160)
+  pending[2].resolve(Response.json({ success: true, results: [{ title: '520', id: 1 }, { title: '520', id: 2 }] }))
+  await flush()
+  pending[0].resolve(Response.json({ success: true, results: [] }))
+  await flush()
+  assert.equal(suggestionState.value, 'done')
+  assert.equal(suggestions.value[0].versionCount, 2)
+  onSearchInput('abc')
+  t.mock.timers.tick(160)
+  pending[3].resolve(Response.json({ success: true, results: [] }))
+  await flush()
+  assert.equal(suggestionState.value, 'empty')
+  onSearchInput('取消')
+  cancelSuggestions()
+  t.mock.timers.tick(500)
+  assert.equal(pending.length, 4)
+  assert.equal(suggestionState.value, 'idle')
+})

@@ -14,6 +14,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { openAuthDialog } from '@/composables/useAuthDialog'
 import { useRouter } from 'vue-router'
 import API_CONFIG from '@/config/apiConfig.js'
+import SearchText from '@/components/SearchText.vue'
+import { useSearchSuggestions } from '@/composables/useSearchSuggestions.js'
 import NIcon from '@/icons/NIcon.vue'
 import { NInput, NButton, NSkeleton } from '@/ui'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
@@ -34,10 +36,9 @@ import {
 const router = useRouter()
 
 const searchQuery = ref('')
-const searchResults = ref([])
 const searchRoot = ref(null)
-let debounceTimer = null
-let suggestionController = null
+const { suggestionState, suggestions, cancelSuggestions, onSearchInput } =
+  useSearchSuggestions(() => localStorage.getItem('userToken'))
 
 const isLoggedIn = ref(false)
 const user = ref(null)
@@ -118,44 +119,6 @@ function handleImageError(event) {
   event.target.src = `${API_CONFIG.BASE_URL}/api/music/cover/0`
 }
 
-// 关键词一变化就失效，不能等到下一次防抖结束才丢弃旧结果。
-function cancelSuggestions() {
-  clearTimeout(debounceTimer)
-  debounceTimer = null
-  suggestionController?.abort()
-  suggestionController = null
-  searchResults.value = []
-}
-
-async function fetchSearchResults(query) {
-  debounceTimer = null
-  const controller = new AbortController()
-  suggestionController = controller
-  const { signal } = controller
-  try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/music/search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
-      signal,
-    })
-    const data = await response.json()
-    if (!signal.aborted && response.ok && data.success && Array.isArray(data.results)) {
-      searchResults.value = data.results
-    }
-  } catch (error) {
-    if (!signal.aborted) console.error('搜索请求失败:', error)
-  } finally {
-    if (suggestionController === controller) suggestionController = null
-  }
-}
-
-function onSearchInput(query) {
-  cancelSuggestions()
-  if (!query.trim()) return
-  debounceTimer = setTimeout(() => fetchSearchResults(query), 500)
-}
-
 function performSearch(event) {
   // 选字时松开 Enter 可能已结束合成，在按下时识别输入法（部分浏览器只标记 229）。
   if (event.isComposing || event.keyCode === 229 || event.repeat || !searchQuery.value.trim()) return
@@ -170,7 +133,8 @@ function selectResult(result) {
   // 而不是被强制切走当前页面。需要看详情时点播放条封面即可。
   // 把下拉里的整份结果作为播放队列，从被点的位置开始，
   // 这样「下一首 / 上一首」能在这批搜索结果里正常切换。
-  const list = Array.isArray(searchResults.value) ? searchResults.value : []
+  if (result.playable === false) return
+  const list = suggestions.value.filter(row => row.playable !== false)
   const index = list.findIndex((item) => String(item?.id) === String(result?.id))
   if (list.length) playTracks(list, index >= 0 ? index : 0)
   else playTrack(result)
@@ -257,11 +221,21 @@ onUnmounted(() => {
           @update:model-value="onSearchInput"
           @compositionstart="cancelSuggestions"
           @keydown.enter="performSearch"
+          @keydown.esc="cancelSuggestions"
         />
 
-        <div v-if="searchResults.length" class="search-panel">
+        <div v-if="suggestionState !== 'idle'" class="search-panel" @keydown.esc="cancelSuggestions">
+          <div v-if="suggestionState !== 'done'" class="search-feedback" role="status">
+            <span v-if="suggestionState === 'loading'">{{ $t('common.loading') }}</span>
+            <span v-else-if="suggestionState === 'empty'">{{ $t('search.noTracks') }}</span>
+            <template v-else>
+              {{ $t('search.failed') }}
+              <NButton size="sm" @click="onSearchInput(searchQuery)">{{ $t('search.retry') }}</NButton>
+            </template>
+          </div>
           <button
-            v-for="result in searchResults"
+            v-for="result in suggestions"
+            :disabled="result.playable === false"
             :key="result.id"
             type="button"
             class="search-panel__item"
@@ -276,11 +250,13 @@ onUnmounted(() => {
             />
             <span class="search-panel__info">
               <span class="search-panel__title">
-                <span class="search-panel__title-text">{{ result.title }}</span>
+                <SearchText class="search-panel__title-text" :text="result.title" :query="searchQuery" :initials="result.matchKind === 'initials'" />
+                <small v-if="result.versionCount > 1">×{{ result.versionCount }}</small>
                 <NowPlayingTag v-if="isCurrentMusic(result.id)" />
                 <NIcon v-if="result.lrc" name="file-text" :size="13" class="search-panel__lyric" />
               </span>
-              <span class="search-panel__artist">{{ $t('nav.searchComposer', { artist: result.artist }) }}</span>
+              <small v-if="result.matchKind" class="match-kind">{{ $t('search.reason.' + result.matchKind) }}</small>
+              <span class="search-panel__artist">{{ $t('nav.searchArtist', { artist: result.artist }) }}</span>
               <span class="search-panel__album">{{ $t('nav.searchAlbum', { album: result.album || $t('common.unknownAlbum') }) }}</span>
             </span>
           </button>
@@ -438,6 +414,10 @@ onUnmounted(() => {
   width: 100%;
   justify-self: center;
 }
+
+.search-feedback { padding: var(--n-space-3); color: var(--n-text-muted); }
+.match-kind { color: var(--n-accent-strong); font-size: var(--n-text-xs); }
+.search-panel__item:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .search-panel {
   position: absolute;

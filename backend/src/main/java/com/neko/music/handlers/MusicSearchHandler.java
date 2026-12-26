@@ -70,6 +70,7 @@ public class MusicSearchHandler extends ApiServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        response.setHeader("Cache-Control", "no-store");
         String requestBody = new String(request.getInputStream().readAllBytes(), "UTF-8");
 
         try {
@@ -86,12 +87,22 @@ public class MusicSearchHandler extends ApiServlet {
                 return;
             }
 
+            if (searchRequest.view() != null) {
+                if (hasItems) throw new IllegalArgumentException();
+                webSearch(searchRequest, request, response);
+                return;
+            }
             if (hasItems) {
                 handleBatchSearch(searchRequest.items(), request, response);
                 return;
             }
 
-            handleQuerySearch(searchRequest.query().trim(), request, response);
+            try {
+                handleQuerySearch(searchRequest.query().trim(), request, response);
+            } catch (IllegalStateException e) {
+                logger.error("单曲搜索失败", e);
+                writeSearchResponse(response, false, "search.not_found", null);
+            }
 
         } catch (Exception e) {
             // Jackson 解析异常的 message 含全限定处理器/DTO 类名与字段清单，只能落日志，响应只回泛化提示
@@ -100,6 +111,110 @@ public class MusicSearchHandler extends ApiServlet {
         }
     }
 
+
+    private void webSearch(SearchRequest input, HttpServletRequest request, HttpServletResponse response)
+            throws IOException {
+        String view = input.view();
+        boolean detail = view.equals("artistTracks") || view.equals("albumTracks");
+        String q = detail ? input.query() : input.query().trim();
+        if (q.codePointCount(0, q.length()) > (detail ? 1024 : TitleIndex.MAX_QUERY))
+            throw new IllegalArgumentException();
+        int cursor = input.cursor() == null ? 0 : input.cursor();
+        if (cursor < 0 || !Set.of("tracks", "suggest", "artists", "albums", "artistTracks", "albumTracks", "more").contains(view))
+            throw new IllegalArgumentException();
+        boolean exempt = PermissionHelper.canBypassPlayability(request);
+        try {
+            SearchCatalog.Page page;
+            if (view.equals("tracks") || view.equals("suggest")) {
+                List<Music> rows = searchMusic(q);
+                applyEffectivePlayability(rows, exempt);
+                for (Music row : rows) row.matchKind = reason(row, q);
+                if (view.equals("tracks") && !rows.isEmpty()) {
+                    recordAuthenticatedSearch(request, q);
+                    addExcerpts(rows, q);
+                }
+                // 满页时可继续查字面和拼写匹配，不表示一定有下一首。
+                page = new SearchCatalog.Page(true, rows, view.equals("tracks") && rows.size() == SEARCH_LIMIT ? 0 : null);
+            } else {
+                try (Connection conn = Main.getDatabaseManager().getConnection()) {
+                    if (view.equals("artists") || view.equals("albums")) {
+                        page = SearchCatalog.groups(conn, q, view.equals("albums"), cursor);
+                    } else {
+                        page = tracksAfter(conn, q, view, input.artist(), cursor, input.skip(), exempt);
+                    }
+                }
+            }
+            writeJson(response, 200, Main.getObjectMapper().writeValueAsString(page));
+        } catch (SQLException | IllegalStateException e) {
+            logger.warn("分类检索失败", e);
+            sendErrorResponse(response, 500, "common.internal_error");
+        }
+    }
+
+    static SearchCatalog.Page tracksAfter(Connection conn, String query, String view, String artist,
+                                          int cursor, List<Integer> skip, boolean exempt) throws SQLException {
+        var args = new ArrayList<Object>();
+        String filter = SearchCatalog.trackFilter(query, view, artist, cursor, skip, args);
+        String sql = "SELECT " + MUSIC_BASE_COLUMNS + " FROM music WHERE " + filter
+                + " ORDER BY id LIMIT " + (SEARCH_LIMIT + 1);
+        List<Music> rows = new ArrayList<>();
+        Integer next = null;
+        try (var stmt = SearchCatalog.prepare(conn, sql, args); var rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                if (rows.size() == SEARCH_LIMIT) {
+                    next = rows.getLast().getId();
+                    break;
+                }
+                Music row = mapMusicRow(rs);
+                if (view.equals("more")) row.matchKind = reason(row, query);
+                rows.add(row);
+            }
+        }
+        applyEffectivePlayability(rows, exempt);
+        return new SearchCatalog.Page(true, rows, next);
+    }
+
+    private static String reason(Music row, String query) {
+        if (row.lrc) return "lyrics";
+        if (row.title.equalsIgnoreCase(query) || row.tier >= 5) return "exact";
+        if (Integer.toString(row.id).equals(query)) return "id";
+        if (row.tier == 1) return "fuzzy";
+        String key = query.toLowerCase(Locale.ROOT);
+        if (row.title.toLowerCase(Locale.ROOT).contains(key)) return "title";
+        if (row.tier == 4 || row.tier == 2) {
+            String compact = key.replace(" ", "");
+            String initials = com.neko.music.util.PinyinUtil.getWordInitials(row.title);
+            if (initials.isEmpty()) initials = com.neko.music.util.PinyinUtil.getPinyinInitials(row.title);
+            if (initials.toLowerCase(Locale.ROOT).startsWith(compact)) return "initials";
+            if (com.neko.music.util.PinyinUtil.getPinyin(row.title).replace(" ", "")
+                    .toLowerCase(Locale.ROOT).startsWith(compact)) return "spelling";
+            return "alias";
+        }
+        if (row.tier > 0) return "alias";
+        if (row.artist.toLowerCase(Locale.ROOT).contains(key)) return "artist";
+        if (row.album.toLowerCase(Locale.ROOT).contains(key)) return "album";
+        return "metadata";
+    }
+
+    private static void addExcerpts(List<Music> rows, String query) {
+        Map<Integer, Music> hits = new HashMap<>();
+        for (Music row : rows) if (row.lrc && row.playable) hits.put(row.id, row);
+        if (hits.isEmpty()) return;
+        String ids = String.join(",", java.util.Collections.nCopies(hits.size(), "?"));
+        String sql = "SELECT music_id, plain_text, content, format FROM music_lyrics WHERE is_placeholder = 0"
+                + " AND music_id IN (" + ids + ")";
+        try (var conn = Main.getDatabaseManager().getConnection();
+             var stmt = SearchCatalog.prepare(conn, sql, new ArrayList<>(hits.keySet()));
+             var rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                var row = hits.get(rs.getInt(1));
+                String plain = SearchExcerpt.plain(rs.getString(2), rs.getString(3), rs.getString(4));
+                row.excerpt = SearchExcerpt.snippet(query, plain);
+            }
+        } catch (Exception e) {
+            logger.warn("歌词片段暂不可用，保留歌曲结果", e);
+        }
+    }
 
     private void handleQuerySearch(String query, HttpServletRequest request, HttpServletResponse response)
             throws IOException {
@@ -262,7 +377,7 @@ public class MusicSearchHandler extends ApiServlet {
             logger.debug("搜索完成: query='{}', 词条={}, 结果数={}", query, terms, results.size());
 
         } catch (Exception e) {
-            logger.error("搜索音乐时出错", e);
+            throw new IllegalStateException("搜索音乐时出错", e);
         }
 
         return results;
@@ -302,6 +417,7 @@ public class MusicSearchHandler extends ApiServlet {
             if (music == null || !hit.title().equals(music.getTitle())) continue;
             if (hit.tier() < 5 && requested != null && requested == hit.id()) continue;
             if (hit.tier() >= 5 && requested != null && requested == hit.id()) requested = null;
+            music.tier = hit.tier();
             strong |= hit.tier() >= 4;
             ranked.add(new ScoredMusic(music, 3_000_000 + hit.tier() * 100_000 + hit.quality()));
         }
@@ -309,10 +425,10 @@ public class MusicSearchHandler extends ApiServlet {
             ranked.add(new ScoredMusic(current.get(requested), 3_450_000));
             strong = true;
         }
-        if (!strong && ranked.size() < SEARCH_LIMIT) {
+        if (shouldSupplement(query, ranked.size())) {
             try {
                 // 文字解析、词序和“歌名 + 歌手”仍由原有评分器验证。
-                boolean lyrics = shouldSearchLyricsForQuery(query, 0, !ranked.isEmpty());
+                boolean lyrics = !strong && shouldSearchLyricsForQuery(query, 0, !ranked.isEmpty());
                 long deadline = System.nanoTime() + 200_000_000L;
                 mergeIndexSearchResults(conn, metadata, ranked, lyrics, deadline);
                 if (ranked.isEmpty()) mergeCombined(conn, query, index, ranked, deadline);
@@ -323,6 +439,12 @@ public class MusicSearchHandler extends ApiServlet {
         ranked.sort(java.util.Comparator.comparingInt((ScoredMusic s) -> s.score).reversed()
                 .thenComparingInt(s -> s.music.getId()));
         return ranked.stream().limit(SEARCH_LIMIT).map(s -> s.music).toList();
+    }
+
+    // 标题仍排在补充项前。纯编号、满页和时间标题不引入额外噪声。
+    static boolean shouldSupplement(String query, int size) {
+        return size < SEARCH_LIMIT && (size == 0 || (!query.matches("[0-9]+") && !query.contains(":")
+                && !query.contains("：") && !query.contains("冒号")));
     }
 
     private void mergeCombined(Connection conn, String query, SearchIndexService index,
@@ -867,7 +989,8 @@ public class MusicSearchHandler extends ApiServlet {
     }
 
     // 搜索请求（Jackson 反序列化，只读）
-    private record SearchRequest(String query, List<SearchItem> items) {
+    private record SearchRequest(String query, List<SearchItem> items, String view,
+                                 Integer cursor, String artist, List<Integer> skip) {
     }
 
     private record SearchItem(String title, String artist) {
@@ -897,6 +1020,11 @@ public class MusicSearchHandler extends ApiServlet {
         private String albumPinyin;
         /** 是否由本次歌词正文搜索命中。 */
         private boolean lrc = false;
+        @JsonIgnore private int tier;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        public String matchKind;
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        public String excerpt;
 
         public int getId() { return id; }
         public void setId(int id) { this.id = id; }

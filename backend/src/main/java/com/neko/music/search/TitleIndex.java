@@ -181,6 +181,21 @@ public final class TitleIndex {
         collect(db, rows, "initials=? ORDER BY music_id", compact);
     }
 
+    private static final Pattern PAIR = Pattern.compile("[a-z]{4,} [a-z]{4,}");
+    private static final Pattern TRIPLE = Pattern.compile("[a-z]{4,} [a-z]{1,8} [a-z]{4,}");
+
+    static boolean rawPair(String s) {
+        return PAIR.matcher(s).matches();
+    }
+
+    // 仅容忍一个短中间词缺失，尾词必须完整，首词最多一次编辑。
+    static boolean omittedWord(String key, String title) {
+        if (title.length() > 73 || !rawPair(key) || !TRIPLE.matcher(title).matches()) return false;
+        if (!title.endsWith(key.substring(key.indexOf(' ')))) return false;
+        return distance(key.substring(0, key.indexOf(' ')).codePoints().toArray(),
+                title.substring(0, title.indexOf(' ')).codePoints().toArray(), 1) <= 1;
+    }
+
     static Set<String> probes(int[] q) {
         int n = q.length >= 5 ? 3 : Math.min(2, q.length);
         int count = q.length - n + 1;
@@ -232,6 +247,10 @@ public final class TitleIndex {
             }
         });
         try {
+            // 用首尾两段同时定位候选，避免常见单词先耗尽单段窗口。
+            if (cp.length <= 64 && rawPair(key) && System.nanoTime() < deadline) {
+                postings(db, rows, gram(cp, 0, 3) + " AND " + gram(cp, cp.length - 3, 3));
+            }
             for (String probe : probes(cp)) {
                 if (System.nanoTime() - deadline >= 0) break;
                 postings(db, rows, probe);
@@ -313,7 +332,10 @@ public final class TitleIndex {
             else if (canEdit) {
                 int[] text=s.codePoints().toArray();
                 int d=distance(query,text,edits);
-                if(d>edits) continue;
+                if (d > edits) {
+                    if (!omittedWord(key, s)) continue;
+                    d = edits + 1;
+                }
                 if (qPairs==null) qPairs=pairs(query);
                 var other=pairs(text);
                 int total=qPairs.size()+other.size();
